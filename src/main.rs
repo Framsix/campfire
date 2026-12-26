@@ -3,6 +3,9 @@
     windows_subsystem = "windows"
 )]
 mod backup;
+mod configs;
+mod migrate;
+mod report;
 mod game;
 mod mods;
 mod net;

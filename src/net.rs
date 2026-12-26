@@ -380,6 +380,61 @@ async fn mac_tail_ip() -> Option<Ipv4Addr> {
     }
     std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
 }
+fn cli(args: &[&str], seconds: u64) -> Result<std::process::Output> {
+    let mut raw = tailscale();
+    hidden(&mut raw);
+    let mut command = tokio::process::Command::from(raw);
+    command.args(args).kill_on_drop(true);
+    tokio::runtime::Handle::current().block_on(async {
+        tokio::time::timeout(Duration::from_secs(seconds), command.output())
+            .await
+            .context("Tailscale не ответил вовремя")?
+            .context("Не найден CLI Tailscale")
+    })
+}
+pub fn diagnose(a: &App) -> Value {
+    let (active, enabled, port, dev, listeners) = {
+        let r = a.run.lock().unwrap();
+        (
+            r.status == "online",
+            r.net.tail,
+            r.port,
+            r.devices.clone(),
+            r.listeners.clone(),
+        )
+    };
+    let local = active
+        && port > 1023
+        && std::net::TcpStream::connect_timeout(
+            &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            Duration::from_secs(1),
+        )
+        .is_ok();
+    let mut info = tails()
+        .unwrap_or_else(|e| json!({"state":"Недоступно","problem":e.to_string(),"peers":[]}));
+    let ip = txt(&info, "ip");
+    let bound = enabled
+        && dev["tail"]
+            .as_array()
+            .is_some_and(|ds| ds.iter().any(|d| d["ip"] == ip))
+        && listeners.contains(&format!("{ip}:{port}"));
+    let ready = info["state"] == "Running" && local && bound;
+    let hint = if !enabled {
+        "Игровой доступ через Tailscale выключен в настройках сервера."
+    } else if info["state"] != "Running" {
+        "Проверь вход в Tailscale и работу службы на сервере."
+    } else if !active {
+        "Дождись статуса «Работает». Костёр открывает игровой адрес после запуска мира."
+    } else if !local {
+        "Java не отвечает на локальном игровом порту. Проверь консоль и server-port."
+    } else if !bound {
+        "Костёр не слушает игровой порт на адресе Tailscale. Проверь интерфейс и ошибки привязки порта."
+    } else {
+        "Minecraft отвечает, Костёр слушает адрес Tailscale. Если друг не входит, проверь Share, правила Tailscale и входящий TCP на стороне сервера."
+    };
+    info["check"] = json!({"active":active,"enabled":enabled,"port":port,"local":local,"bound":bound,"ready":ready,"hint":hint,"at":now()});
+    info
+}
 pub fn ping(ip: &str) -> Result<Value> {
     let dest = ip.parse::<Ipv4Addr>()?;
     ensure!(
@@ -391,30 +446,46 @@ pub fn ping(ip: &str) -> Result<Value> {
                 .any(|v| v["ip"] == ip),
         "Устройство отсутствует в Tailscale"
     );
-    let output = hidden(&mut tailscale())
-        .args(["ping", "--c", "1", "--timeout", "4s", ip])
-        .output()?;
+    let output = cli(&["ping", "--c", "3", "--timeout", "2s", ip], 10)?;
     let text = String::from_utf8_lossy(&output.stdout);
-    if let Some(ms) = regex::Regex::new(r"([0-9.]+)ms")?.captures(&text) {
-        return Ok(json!(format!("{} мс", &ms[1])));
-    }
-    Ok(json!(if output.status.success() {
-        "Есть ответ"
+    let re = regex::Regex::new(r"([0-9.]+)ms")?;
+    let samples: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let ms = re.captures(line)?;
+            let via = if line.contains("DERP") {
+                "DERP"
+            } else if line.contains("peer-relay") {
+                "Peer Relay"
+            } else if line.contains(" via ") {
+                "Direct"
+            } else {
+                "Ответ"
+            };
+            Some(format!("{via} · {} мс", &ms[1]))
+        })
+        .collect();
+    Ok(json!(if samples.is_empty() {
+        "Нет ответа".to_owned()
     } else {
-        "Нет ответа за 4 с"
+        samples.join(" → ")
     }))
 }
+fn ipv4(peer: &Value) -> Option<&str> {
+    peer["TailscaleIPs"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|s| s.parse::<Ipv4Addr>().is_ok_and(is_ts))
+}
 pub fn tails() -> Result<Value> {
-    let mut cmd = tailscale();
-    let o = hidden(&mut cmd)
-        .args(["status", "--json"])
-        .output()
-        .context("Не найден CLI Tailscale")?;
+    let o = cli(&["status", "--json"], 5)?;
     ensure!(o.status.success(), "Проверь службу Tailscale");
     let v: Value = serde_json::from_slice(&o.stdout)?;
     let mut list = vec![];
     if let Some(peers) = v["Peer"].as_object() {
         for p in peers.values() {
+            let Some(ip) = ipv4(p) else { continue };
             let route = if p["Active"] != true {
                 "—".into()
             } else if !txt(p, "CurAddr").is_empty() {
@@ -424,15 +495,23 @@ pub fn tails() -> Result<Value> {
             } else {
                 format!("DERP {}", txt(p, "Relay"))
             };
-            list.push(json!({"name":p["HostName"],"ip":p["TailscaleIPs"][0],"online":p["Online"],"route":route,"rx":p["RxBytes"],"tx":p["TxBytes"]}))
+            list.push(json!({"name":p["HostName"],"ip":ip,"online":p["Online"],"route":route,"rx":p["RxBytes"],"tx":p["TxBytes"]}))
         }
     }
-    Ok(json!({"state":v["BackendState"],"peers":list}))
+    Ok(json!({"state":v["BackendState"],"ip":ipv4(&v["Self"]).or_else(||ipv4(&v)),"peers":list}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn peer_address() {
+        assert_eq!(
+            ipv4(&json!({"TailscaleIPs":["::1","10.0.0.2","100.65.1.5"]})),
+            Some("100.65.1.5")
+        );
+        assert!(ipv4(&json!({"TailscaleIPs":["127.0.0.1"]})).is_none());
+    }
     #[test]
     fn protected_ticket() {
         let b = token().into_bytes();

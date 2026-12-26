@@ -55,7 +55,7 @@ pub struct Updates {
     latest: String,
     notes: String,
     ready: bool,
-    queued: bool,
+    pub(crate) queued: bool,
     pub applying: bool,
     result: Outcome,
     #[serde(skip)]

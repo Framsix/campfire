@@ -27,6 +27,7 @@ pub struct Run {
     pub tps: Option<f64>,
     pub mspt: Option<f64>,
     pub heap: String,
+    pub jvm: Value,
     pub wait: u8,
     pub spark: bool,
     pub restart: bool,
@@ -62,6 +63,32 @@ impl Run {
         ));
     }
     pub fn parse(&mut self, s: &str) {
+        if let Some(raw) = s.strip_prefix("@campfire-jvm ") {
+            let mut fields = raw.split_whitespace();
+            let keys = [
+                "heapUsed",
+                "heapCommitted",
+                "heapMax",
+                "nonHeap",
+                "threads",
+                "gcCount",
+                "gcTime",
+                "gcDelta",
+            ];
+            let mut sample = json!({"sampled": now()});
+            for key in keys {
+                let Some(n) = fields.next().and_then(|v| v.parse::<u64>().ok()) else {
+                    return;
+                };
+                sample[key] = json!(n);
+            }
+            if fields.next().is_none()
+                && sample["heapUsed"].as_u64() <= sample["heapCommitted"].as_u64()
+            {
+                self.jvm = sample;
+            }
+            return;
+        }
         if s.contains("[Server thread/INFO]")
             && let Some((_, msg)) = s.split_once("]: ")
         {
@@ -196,6 +223,12 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
     }
     let (_, args) = p.launch()?;
     let mut c = std::process::Command::new(p.executable()?);
+    if cfg.jvm_metrics {
+        let jar = inside(Path::new("data/v2"), "metrics.jar")?;
+        atomic(&jar, include_bytes!("../dist/metrics.jar"))
+            .context("Не удалось подготовить сбор метрик JVM")?;
+        c.arg("-javaagent:../../data/v2/metrics.jar");
+    }
     hidden(&mut c)
         .current_dir(&p.dir)
         .args([format!("-Xms{}G", cfg.xms), format!("-Xmx{}G", cfg.xmx)])
@@ -228,6 +261,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
     r.tps = None;
     r.mspt = None;
     r.heap.clear();
+    r.jvm = Value::Null;
     r.next = 0;
     r.restart = false;
     r.error.clear();
@@ -274,6 +308,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
             again =
                 r.restart || (!normal && r.status != "stopping" && p.cfg.restart && r.crashes <= 2);
             r.pid = 0;
+            r.jvm = Value::Null;
             r.input = None;
             r.players.clear();
             r.mspt = None;
@@ -379,6 +414,12 @@ pub fn monitor(a: Arc<App>) {
             let t = now();
             let mut r = a.run.lock().unwrap();
             let m = json!({"at":t,"total":sys.total_memory(),"free":sys.available_memory(),"swap":sys.used_swap(),"cpu":sys.global_cpu_usage(),"rss":game.map(|x|x.memory()),"javaCpu":game.map(|x|x.cpu_usage()/sys.cpus().len().max(1) as f32),"panel":sys.process(me).map(|p|p.memory()),"disk":fs2::available_space(".").ok(),"tps":r.tps,"mspt":r.mspt,"heap":r.heap,"players":r.players.len()});
+            let mut m = m;
+            if pid != 0 && r.pid == pid && r.jvm["sampled"].as_i64().is_some_and(|at| t - at < 15) {
+                if let Some(data) = r.jvm.as_object() {
+                    m.as_object_mut().unwrap().extend(data.clone());
+                }
+            }
             r.metric = m.clone();
             let online = r.status == "online" && r.busy.is_empty();
             if online && r.spark && i % 15 == 0 {

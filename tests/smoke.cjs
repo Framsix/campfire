@@ -128,6 +128,7 @@ async function run() {
     const active = await state();
     assert.equal(active.status, "online");
     assert.ok(active.pack.java.includes("temurin-17"));
+    await wait(async () => (await state()).metric.heapUsed > 0);
     assert.deepEqual(active.listeners, []);
     await api("cmd", { cmd: "list" });
     await api("stop");
@@ -212,6 +213,43 @@ async function run() {
     read("servers/cte2/config/servercore/config.yml").includes("mobcap: 90"),
   );
   await page.getByText("ServerCore сохранён").waitFor();
+  w("config/demo/options.json", '{"cap":70}\r\n');
+  await page.getByText("Файлы конфигурации", { exact: true }).click();
+  await page.getByText("config/demo/options.json", { exact: true }).click();
+  const editor = page.getByLabel("Содержимое конфига");
+  await editor.fill('{"cap":90}\n');
+  await page.getByText("Сохранить файл", { exact: true }).click();
+  await page.getByText("Файл сохранён", { exact: true }).waitFor();
+  assert.equal(read("servers/cte2/config/demo/options.json"), '{"cap":90}\r\n');
+  await shot("config");
+  page.once("dialog", (d) => d.accept());
+  await page.getByText("Вернуть предыдущий").click();
+  await page.getByText("Предыдущая версия восстановлена").waitFor();
+  const config = "config/demo/options.json";
+  assert.equal(read("servers/cte2/" + config), '{"cap":70}\r\n');
+  const rev = (await api("fileRead", { path: config })).revision;
+  await assert.rejects(
+    api("fileSave", { path: config, revision: rev, text: "{" }),
+    /JSON/,
+  );
+  w(config, '{"cap":99}');
+  await assert.rejects(
+    api("fileSave", { path: config, revision: rev, text: "{}" }),
+    /изменился/,
+  );
+  await assert.rejects(
+    api("fileRead", { path: "config/../server.properties" }),
+  );
+  await assert.rejects(api("fileRead", { path: "world/level.dat" }));
+  w(
+    "crash-reports/crash-2026-server.txt",
+    "Mod File: test.jar\nCaused by: java.lang.OutOfMemoryError: Java heap space",
+  );
+  await nav(1);
+  await page.getByText("Проверить отчёт").click();
+  await page.getByText("Переполнен heap Java").waitFor();
+  await shot("report");
+  console.log("File edits, undo, conflicts and crash analysis OK");
   await nav(0);
   if (install) {
     assert.equal((await state()).pack.targetJava, 17);
@@ -232,6 +270,34 @@ async function run() {
     await page.getByText("Запустить", { exact: true }).click();
   }
   await wait(async () => (await state()).status === "online");
+  await wait(async () => (await state()).metric.heapUsed > 0);
+  const diag = await api("diagnose");
+  assert.equal(diag.check.active, true);
+  assert.equal(diag.check.local, true);
+  assert.equal(diag.check.bound, false);
+  assert.equal(diag.check.ready, false);
+  assert.equal(diag.check.enabled, false);
+  const metric = (await state()).metric;
+  assert(
+    metric.threads > 0 &&
+      metric.heapUsed <= metric.heapCommitted &&
+      metric.heapCommitted <= metric.heapMax &&
+      metric.gcCount >= 0,
+  );
+  await assert.rejects(
+    api("fileUndo", { path: config, revision: rev }),
+    /останови/,
+  );
+  await assert.rejects(
+    api("migrate", { name: "Next", candidate: "Other" }),
+    /останови/,
+  );
+  await api("dismiss");
+  await nav(5);
+  await page.getByText("Потоки Java").waitFor();
+  await shot("jvm");
+  await nav(0);
+  console.log("JVM metrics and live edit protection OK");
   await api("cmd", { cmd: "list" });
   await api("backup");
   await wait(async () => (await state()).pack.copies.length === 1);
@@ -282,6 +348,48 @@ async function run() {
     });
     console.log("Temurin reuse OK");
   }
+  write("servers/Other/server.jar", fs.readFileSync("tests/fixture.jar"));
+  write("servers/Other/world/level.dat", "must survive");
+  await assert.rejects(
+    api("migrate", { name: "Next", candidate: "Other" }),
+    /мира/,
+  );
+  assert.equal((await state()).id, "cte2");
+  assert.equal(read("servers/Other/world/level.dat"), "must survive");
+  write("servers/Update/server.jar", fs.readFileSync("tests/fixture.jar"));
+  write("servers/Update/variables.txt", "MINECRAFT_VERSION=1.21.1\n");
+  w("variables.txt", "MINECRAFT_VERSION=1.20.1\n");
+  await assert.rejects(
+    api("migrate", { name: "Next", candidate: "Update" }),
+    /Версии Minecraft/,
+  );
+  write("servers/Update/variables.txt", "MINECRAFT_VERSION=1.20.1\n");
+  write("servers/Update/config/demo/options.json", '{"cap":110}');
+  w("ops.json", "[]");
+  await nav(8);
+  await page.getByText("Проверить папки", { exact: true }).click();
+  await page.getByLabel("Чистая сборка").selectOption("Update");
+  await page.getByLabel("Новый профиль").fill("Next");
+  page.once("dialog", (d) => d.accept());
+  await page.getByText("Создать копию и выбрать").click();
+  await wait(async () => (await state()).id === "Next");
+  assert.equal(read("servers/Next/world/level.dat"), "example data");
+  assert.equal(read("servers/Next/ops.json"), "[]");
+  assert.equal(
+    read("servers/Next/server.properties"),
+    read("servers/cte2/server.properties"),
+  );
+  assert.equal(read("servers/Next/config/demo/options.json"), '{"cap":110}');
+  assert.equal(read("servers/cte2/config/demo/options.json"), '{"cap":99}');
+  assert(!fs.existsSync(path.join(dir, "servers/Update/world")));
+  write("servers/Next/world/level.dat", "new progress");
+  await shot("transfer");
+  page.once("dialog", (d) => d.accept());
+  await page.getByText("Вернуться", { exact: true }).click();
+  await wait(async () => (await state()).id === "cte2");
+  assert.equal(read("servers/Next/world/level.dat"), "new progress");
+  assert.equal(read("servers/cte2/world/level.dat"), "example data");
+  console.log("Migration, source preservation and rollback OK");
   for (let i = 1; i < 10; i++) {
     await nav(i);
     await pause(140);

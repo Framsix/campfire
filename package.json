@@ -1,11 +1,11 @@
 {
   "name": "koster-ui",
-  "version": "2.0.0-beta.6",
+  "version": "2.0.0-beta.7",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build && node tools/metrics.cjs"
   },
   "dependencies": {
     "react": "^19.2.0",

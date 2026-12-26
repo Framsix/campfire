@@ -61,8 +61,11 @@ impl App {
         }
     }
     fn state(&self, remote: bool) -> Result<Value> {
-        let ids = profiles();
+        self.snapshot(remote, true)
+    }
+    fn snapshot(&self, remote: bool, retry: bool) -> Result<Value> {
         let id = self.run.lock().unwrap().id.clone();
+        let ids = profiles();
         let mut err = String::new();
         let pack = if ids.contains(&id) {
             match Pack::open(&id).and_then(|p| p.view()) {
@@ -76,6 +79,10 @@ impl App {
             Value::Null
         };
         let r = self.run.lock().unwrap();
+        if retry && r.id != id {
+            drop(r);
+            return self.snapshot(remote, false);
+        }
         ensure!(r.id == id, "Смена сборки");
         Ok(
             json!({"id":id,"version":env!("CARGO_PKG_VERSION"),"updates":r.updates.view(false),"remote":remote,"profiles":ids,"pack":pack,"status":r.status,"busy":r.busy,"pid":r.pid,"started":r.started,"next":r.next,"error":if err.is_empty(){&r.error}else{&err},"logs":r.lines,"net":r.net,"dev":r.devices,"listeners":r.listeners,"admin":r.admin,"metric":r.metric,"players":r.players,"host":sysinfo::System::host_name(),"os":std::env::consts::OS,"path":std::env::current_dir()?}),
@@ -88,6 +95,7 @@ impl App {
             "state" => return self.state(remote),
             "history" => return history(id, v["since"].as_i64().unwrap_or(now() - 3600)),
             "tails" => return net::tails(),
+            "diagnose" => return Ok(net::diagnose(&self)),
             "ping" => return net::ping(txt(&v, "ip")),
             "dismiss" => {
                 self.run.lock().unwrap().error.clear();
@@ -105,19 +113,8 @@ impl App {
         );
         match op {
             "select" => {
-                let mut r = self.run.lock().unwrap();
-                r.idle()?;
-                ensure!(profiles().iter().any(|x| x == id), "Нет такого профиля");
-                Pack::open(id)?;
-                atomic(Path::new("data/v2/selected.txt"), id)?;
-                r.id = id.into();
-                r.lines.clear();
-                r.error.clear();
-                r.tps = None;
-                r.mspt = None;
-                r.heap.clear();
-                r.started = 0;
-                r.crashes = 0;
+                self.run.lock().unwrap().idle()?;
+                migrate::select(&self,id)?;
             }
             "network" => {
                 ensure!(!remote, "Настройка сети доступна на сервере");
@@ -133,6 +130,13 @@ impl App {
                 ensure!(self.run.lock().unwrap().id == id, "Профиль изменился");
                 let p = Pack::open(id)?;
                 match op {
+                    "report" => return report::inspect(&p,&v,&self),
+                    "files" => return configs::list(&p),
+                    "fileRead" | "fileUndo" | "fileSave" => {
+                        if op!="fileRead" {self.run.lock().unwrap().idle()?;}
+                        return configs::edit(&p,&v);
+                    }
+                    "migrate" | "revertPack" => migrate::run(&self,&p,&v)?,
                     "installJava" => runtime::prepare(&self, &p, num(&v, "major", 8, 25)? as u8)?,
                     "start" => {
                         if let Some(n) = p.target_java()
@@ -233,7 +237,7 @@ async fn route(api: Api, v: Value) -> Result<Value> {
         let t = net::recall()?;
         return net::remote(&t, &v).await;
     }
-    if matches!(op, "backup" | "restore" | "installJava" | "start") {
+    if matches!(op, "backup" | "restore" | "installJava" | "start" | "migrate" | "revertPack") {
         let b = app.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         tokio::task::spawn_blocking(move || {

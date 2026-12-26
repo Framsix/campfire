@@ -211,6 +211,7 @@ function App() {
     if (dirty.current && !confirm("Отменить несохранённые изменения?")) return;
     dirty.current = false;
     go(i);
+    window.scrollTo(0, 0);
     toggle(false);
   };
   async function act(op: string, args: V = {}, note = "") {
@@ -539,11 +540,11 @@ function App() {
           ) : page === 0 ? (
             <Home {...ctx} />
           ) : page === 1 ? (
-            <Console {...ctx} />
+            <FullConsole {...ctx} />
           ) : page === 2 ? (
             <Players {...ctx} />
           ) : page === 4 ? (
-            <Mods {...ctx} />
+            <ModTools {...ctx} />
           ) : page === 5 ? (
             <Stats {...ctx} />
           ) : page === 6 ? (
@@ -743,6 +744,7 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
           </Btn>
         </div>
       </article>
+      {p && <Transfer {...{ s, p, act, locked, idle }} />}
       <article>
         <h2>Как добавить сборку</h2>
         <ol className="steps">
@@ -1392,6 +1394,14 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
               false,
               "Не более двух повторов при последовательных быстрых сбоях.",
             )}
+            {field(
+              "jvmMetrics",
+              "Метрики JVM",
+              false,
+              undefined,
+              true,
+              "Heap, GC и потоки через встроенный Java-агент. Если загрузчик несовместим, отключи и перезапусти игру.",
+            )}
             {s.os === "windows" &&
               field("preventSleep", "Не давать Windows уснуть во время игры")}
             <p>
@@ -1490,8 +1500,9 @@ function Connection({ s, act, locked, dirty, toast }: V) {
   };
   const inspect = async () => {
     try {
-      let r = await api("tails");
+      let r = await api("diagnose");
       if (r.error) throw Error(r.error);
+      measure({});
       info(r.ok);
     } catch (e: any) {
       toast(e.message);
@@ -1612,12 +1623,20 @@ function Connection({ s, act, locked, dirty, toast }: V) {
           <Network />
           Проверить Tailscale
         </Btn>
-        {status.state && <p>Состояние службы · {status.state}</p>}
+        {status.check && <NetworkResult {...{ status, toast }} />}
         {status.peers?.map((v: V) => (
           <Row
             key={v.ip}
             title={v.name || v.ip}
-            desc={v.ip + " · " + v.route + " · Получено " + v.rx + " Б"}
+            desc={
+              v.ip +
+              " · " +
+              (v.route === "—" ? "Нет активного маршрута" : v.route) +
+              " · Получено " +
+              bytes(v.rx) +
+              " · Отправлено " +
+              bytes(v.tx)
+            }
           >
             {v.online ? (
               <Btn
@@ -1850,13 +1869,19 @@ function Stats({ m, s, toast, act, online, p }: V) {
       series: [
         {
           type: "line",
-          symbol: "none",
+          symbol: data.length < 3 ? "circle" : "none",
           color: "#ffad72",
           data: data.map((o) => [
             o.at * 1000,
             o[field] == null
               ? null
-              : field === "rss" || field === "free"
+              : [
+                    "rss",
+                    "free",
+                    "heapUsed",
+                    "heapCommitted",
+                    "nonHeap",
+                  ].includes(field)
                 ? +(o[field] / 1073741824).toFixed(2)
                 : +o[field].toFixed(2),
           ]),
@@ -1872,6 +1897,7 @@ function Stats({ m, s, toast, act, online, p }: V) {
   }, [data, field]);
   return (
     <>
+      <JvmDetails {...{ m, online, p }} />
       <article>
         <div className="between">
           <h2>История нагрузки</h2>
@@ -1891,6 +1917,10 @@ function Stats({ m, s, toast, act, online, p }: V) {
         <div className="actions">
           {[
             ["rss", "Java, ГБ"],
+            ["heapUsed", "Heap, ГБ"],
+            ["heapCommitted", "Выделено JVM, ГБ"],
+            ["gcTime", "GC всего, мс"],
+            ["threads", "Потоки"],
             ["free", "Доступно, ГБ"],
             ["cpu", "CPU, %"],
             ["mspt", "MSPT"],
@@ -1936,6 +1966,461 @@ function Stats({ m, s, toast, act, online, p }: V) {
         )}
       </article>
     </>
+  );
+}
+function JvmDetails({ m, online, p }: V) {
+  const has = online && m.sampled;
+  return (
+    <article>
+      <div className="between">
+        <h2>Память JVM</h2>
+        {!!has && (
+          <small>
+            Замер в {new Date(m.sampled * 1000).toLocaleTimeString("ru-RU")}
+          </small>
+        )}
+      </div>
+      {!has ? (
+        <p>
+          {!p.cfg.jvmMetrics
+            ? "Включи «Метрики JVM» в настройках профиля."
+            : online
+              ? "Ждём данные от Java-агента. Первый замер обычно приходит через несколько секунд."
+              : "Метрики появятся после запуска Java."}
+        </p>
+      ) : (
+        <>
+          <Row
+            title="Занято в heap"
+            desc={"JVM выделила " + bytes(m.heapCommitted)}
+          >
+            {bytes(m.heapUsed)} из {bytes(m.heapMax)}
+          </Row>
+          <progress
+            className="heapGauge"
+            aria-label="Использование heap"
+            value={m.heapUsed}
+            max={Math.max(1, m.heapMax)}
+          />
+          <Row
+            title="Вне heap"
+            desc="Области JVM, включая Metaspace и кэш кода"
+          >
+            {bytes(m.nonHeap)}
+          </Row>
+          <Row title="Потоки Java">{m.threads}</Row>
+          <Row
+            title="Сборки мусора"
+            desc={"Время GC за последние 5 секунд · " + m.gcDelta + " мс"}
+          >
+            {m.gcCount} · {m.gcTime.toLocaleString("ru-RU")} мс всего
+          </Row>
+          <small>
+            Время работы сборщиков не равно времени остановки всех потоков.
+            Память процесса целиком показана ниже.
+          </small>
+        </>
+      )}
+    </article>
+  );
+}
+function NetworkResult({ status, toast }: V) {
+  const c = status.check,
+    dest = status.ip && c.port ? status.ip + ":" + c.port : "";
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(
+        "tailscale ping --c 3 " +
+          status.ip +
+          "\nTest-NetConnection " +
+          status.ip +
+          " -Port " +
+          c.port,
+      );
+      toast("Команды для PowerShell скопированы");
+    } catch {
+      toast("Буфер обмена недоступен");
+    }
+  }
+  return (
+    <section className="checks">
+      <Row title="Tailscale" desc={status.problem || status.ip || "Нет адреса"}>
+        {status.state}
+      </Row>
+      <Row
+        title="Minecraft на сервере"
+        desc={c.port ? "127.0.0.1:" + c.port : "Сервер остановлен"}
+      >
+        <span className={c.local ? "ok" : "hot"}>
+          {c.local ? "TCP отвечает" : c.active ? "Нет ответа" : "Не запущен"}
+        </span>
+      </Row>
+      <Row title="Адрес для друзей" desc={dest || "Нет адреса"}>
+        <span className={c.bound ? "ok" : "hot"}>
+          {c.bound ? "Порт слушается" : c.enabled ? "Ожидание" : "Отключено"}
+        </span>
+      </Row>
+      <p>{c.hint}</p>
+      {c.ready && (
+        <Btn onClick={copy}>
+          <Copy />
+          Скопировать проверку для друга
+        </Btn>
+      )}
+      <small>
+        Проверено в {new Date(c.at * 1000).toLocaleTimeString("ru-RU")}. Direct
+        означает прямой путь, DERP — передачу через ретранслятор. При Share
+        обратный пинг может быть недоступен. Входящий TCP проверяет друг со
+        своего ПК.
+      </small>
+    </section>
+  );
+}
+function Transfer({ s, p, act, locked, idle }: V) {
+  const [candidate, pick] = useState(""),
+    [name, set] = useState("");
+  const choices = s.profiles.filter((id: string) => id !== s.id);
+  return (
+    <article>
+      <h2>Обновление сборки</h2>
+      {p.previous && (
+        <Row
+          title={"Предыдущая сборка · " + p.previous}
+          desc="Вернёшься к её миру. Новая папка и прогресс в ней сохранятся отдельно."
+        >
+          <Btn
+            disabled={locked || !idle}
+            onClick={() =>
+              confirm("Вернуться к профилю «" + p.previous + "» и его миру?") &&
+              act("revertPack", {}, "Выбран предыдущий профиль")
+            }
+          >
+            <RotateCcw />
+            Вернуться
+          </Btn>
+        </Row>
+      )}
+      <p>
+        Положи новую версию той же сборки в отдельную папку внутри{" "}
+        <code>servers/</code>. Используй готовый сервер без мира. Старую папку
+        оставь на месте.
+      </p>
+      {!p.exists ? (
+        <small>Сначала выбери профиль с существующим миром.</small>
+      ) : !choices.length ? (
+        <small>После распаковки нажми «Проверить папки» выше.</small>
+      ) : (
+        <>
+          <fieldset disabled={locked || !idle}>
+            <Row
+              title="Чистая сборка"
+              desc="Моды и их конфиги возьмём из этой папки"
+            >
+              <select
+                aria-label="Чистая сборка"
+                value={candidate}
+                onChange={(e) => pick(e.target.value)}
+              >
+                <option value="">Выбери папку</option>
+                {choices.map((id: string) => (
+                  <option key={id}>{id}</option>
+                ))}
+              </select>
+            </Row>
+            <Row
+              title="Новый профиль"
+              desc="Свободное имя для копии с твоим миром"
+            >
+              <input
+                aria-label="Новый профиль"
+                placeholder="Например, exile-next"
+                value={name}
+                onChange={(e) => set(e.target.value)}
+              />
+            </Row>
+            <p>
+              Из <strong>{s.id}</strong> скопируем мир{" "}
+              <strong>{p.world}</strong>, списки игроков, EULA,
+              server.properties и настройки панели. Костёр создаст ZIP мира по
+              обычным правилам хранения. Проверь совместимость модов и версию
+              Minecraft перед запуском.
+            </p>
+            <Btn
+              className="primary"
+              disabled={!choices.includes(candidate) || !name.trim()}
+              onClick={() =>
+                confirm(
+                  "Доверяешь сборке «" +
+                    candidate +
+                    "»? Создать «" +
+                    name +
+                    "» и переключиться без запуска игры?",
+                ) &&
+                act(
+                  "migrate",
+                  { candidate, name },
+                  "Новый профиль выбран. Проверь настройки перед запуском.",
+                )
+              }
+            >
+              <Copy />
+              Создать копию и выбрать
+            </Btn>
+          </fieldset>
+          {!idle && <small>Останови сервер перед переносом мира.</small>}
+        </>
+      )}
+    </article>
+  );
+}
+function FullConsole(x: V) {
+  const [data, set] = useState<V | null>(null),
+    [busy, wait] = useState(false);
+  const inspect = async (source = "") => {
+    wait(true);
+    try {
+      const r = await api("report", { id: x.s.id, source });
+      if (r.error) throw Error(r.error);
+      set(r.ok);
+    } catch (e: any) {
+      x.toast(e.message);
+    } finally {
+      wait(false);
+    }
+  };
+  return (
+    <>
+      <article className="report">
+        <div className="between">
+          <h2>Разбор падения</h2>
+          <Btn
+            onClick={() => (data ? set(null) : inspect())}
+            disabled={!x.p || busy}
+          >
+            {data ? "Закрыть" : busy ? "Чтение…" : "Проверить отчёт"}
+          </Btn>
+        </div>
+        {data && (
+          <>
+            <div className="actions">
+              <select
+                aria-label="Источник отчёта"
+                disabled={busy}
+                value={data.source}
+                onChange={(e) => inspect(e.target.value)}
+              >
+                {data.files.map((n: string) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+              <Btn onClick={() => inspect(data.source)} disabled={busy}>
+                <RefreshCw />
+                Перечитать
+              </Btn>
+            </div>
+            <small>
+              {data.time ? date(data.time) + " · " : ""}Локальный анализ по
+              признакам. Убедись, что выбран нужный запуск.
+            </small>
+            <h3>{data.result.title}</h3>
+            <p>{data.result.hint}</p>
+            {data.result.evidence.length > 0 && (
+              <pre>{data.result.evidence.join("\n")}</pre>
+            )}
+          </>
+        )}
+      </article>
+      <Console {...x} />
+    </>
+  );
+}
+function ModTools(x: V) {
+  const [edit, show] = useState(false);
+  function tab(on: boolean) {
+    if (on === edit) return;
+    if (x.dirty.current && !confirm("Отменить несохранённые изменения?"))
+      return;
+    x.dirty.current = false;
+    show(on);
+  }
+  return (
+    <>
+      <div className="actions">
+        <Btn aria-pressed={!edit} onClick={() => tab(false)}>
+          <SlidersHorizontal />
+          Параметры модов
+        </Btn>
+        <Btn aria-pressed={edit} onClick={() => tab(true)}>
+          <Folder />
+          Файлы конфигурации
+        </Btn>
+      </div>
+      {edit ? <Files {...x} /> : <Mods {...x} />}
+    </>
+  );
+}
+function Files({ s, idle, locked, dirty, toast }: V) {
+  const [names, list] = useState<string[]>([]),
+    [query, filter] = useState(""),
+    [file, update] = useState<V | null>(null),
+    [text, write] = useState(""),
+    [pending, wait] = useState(false),
+    [error, fail] = useState("");
+  const changed = !!file && text !== file.text;
+  useEffect(() => {
+    const leave = (e: BeforeUnloadEvent) => {
+      if (changed) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    };
+    window.addEventListener("beforeunload", leave);
+    return () => window.removeEventListener("beforeunload", leave);
+  }, [changed]);
+  async function perform(op: string, path = "") {
+    if (pending) return;
+    if (
+      op === "fileRead" &&
+      changed &&
+      !confirm("Сбросить несохранённый текст?")
+    )
+      return;
+    if (
+      op === "fileUndo" &&
+      !confirm("Заменить содержимое файла предыдущей версией?")
+    )
+      return;
+    wait(true);
+    fail("");
+    try {
+      const r = await api(op, {
+        id: s.id,
+        path,
+        revision: file?.revision,
+        text: op === "fileSave" ? text : undefined,
+      });
+      if (r.error) throw Error(r.error);
+      if (op === "files") {
+        list(r.ok);
+        return;
+      }
+      update({ ...r.ok, path });
+      write(r.ok.text);
+      dirty.current = false;
+      if (op !== "fileRead")
+        toast(
+          op === "fileSave"
+            ? "Файл сохранён"
+            : "Предыдущая версия восстановлена",
+        );
+    } catch (e: any) {
+      fail(e.message);
+    } finally {
+      wait(false);
+    }
+  }
+  useEffect(() => {
+    perform("files");
+  }, []);
+  const visible = names.filter((name) =>
+    name.toLowerCase().includes(query.toLowerCase()),
+  );
+  return (
+    <article>
+      <div className="between">
+        <h2>Конфиги · {s.id}</h2>
+        <Btn onClick={() => perform("files")} disabled={pending}>
+          <RefreshCw />
+          Обновить список
+        </Btn>
+      </div>
+      <p>
+        Текстовые файлы до 256 КБ в config, defaultconfigs и serverconfig мира.
+        Запись доступна после остановки игры.
+      </p>
+      {error && (
+        <p role="alert" className="red">
+          {error}
+        </p>
+      )}
+      <div className="configBrowser">
+        <div>
+          <input
+            aria-label="Найти файл"
+            placeholder="Имя мода или файла"
+            value={query}
+            onChange={(e) => filter(e.target.value)}
+          />
+          <div className="configNames">
+            {visible.map((name) => (
+              <Btn
+                key={name}
+                disabled={pending}
+                aria-pressed={name === file?.path}
+                onClick={() => perform("fileRead", name)}
+              >
+                {name}
+              </Btn>
+            ))}
+            {!visible.length && (
+              <p>{pending ? "Чтение…" : "Нет подходящих файлов"}</p>
+            )}
+          </div>
+        </div>
+        {file ? (
+          <div className="configPane">
+            <strong>
+              {file.path}
+              {changed ? " · изменён" : ""}
+            </strong>
+            <textarea
+              aria-label="Содержимое конфига"
+              spellCheck={false}
+              readOnly={locked || !idle || pending}
+              value={text}
+              onChange={(e) => {
+                write(e.target.value);
+                dirty.current = e.target.value !== file.text;
+              }}
+            />
+            <div className="actions">
+              <Btn
+                className="primary"
+                disabled={!changed || locked || !idle || pending}
+                onClick={() => perform("fileSave", file.path)}
+              >
+                <Save />
+                Сохранить файл
+              </Btn>
+              <Btn
+                disabled={pending}
+                onClick={() => perform("fileRead", file.path)}
+              >
+                Перечитать
+              </Btn>
+              {file.previous && (
+                <Btn
+                  disabled={changed || locked || !idle || pending}
+                  onClick={() => perform("fileUndo", file.path)}
+                >
+                  <RotateCcw />
+                  Вернуть предыдущий
+                </Btn>
+              )}
+            </div>
+            <small>
+              {!idle
+                ? "Сейчас только чтение."
+                : file.path.endsWith(".json")
+                  ? "Перед записью проверим JSON."
+                  : "Проверку синтаксиса выполнит мод при запуске."}
+            </small>
+          </div>
+        ) : (
+          <p>Выбери файл для просмотра.</p>
+        )}
+      </div>
+    </article>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
