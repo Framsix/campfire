@@ -2,7 +2,7 @@
 
 Панель для домашнего сервера **Minecraft Java Edition**. Запускай сборки, отправляй команды, следи за нагрузкой и восстанавливай мир из резервных копий прямо в браузере.
 
-[Скачать 2.0.0-beta.4](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.4) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
+[Скачать 2.0.0-beta.5](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.5) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
 
 ![Обзор сервера в Костре — демонстрационный профиль](docs/overview.png)
 
@@ -10,11 +10,13 @@
 
 | Где запускаешь | Файл для x64 |
 | --- | --- |
-| Сервер Minecraft на Windows | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.4/Campfire-Server-Windows-x64.zip) |
-| Сервер Minecraft на Linux | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.4/Campfire-Server-Linux-x64.tar.gz) |
-| Управление с другого ПК на Windows | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.4/Campfire-PC-Windows-x64.zip) |
+| Сервер Minecraft на Windows | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-Server-Windows-x64.zip) |
+| Сервер Minecraft на Linux | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-Server-Linux-x64.tar.gz) |
+| Управление с другого ПК на Windows | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-PC-Windows-x64.zip) |
 
 **Для игры Костёр не нужен.** Клиент PC скачивает только администратор, если хочет управлять сервером с другого компьютера.
+
+**Обновление с beta.4** · Один раз замени программы на сервере и ПК вручную. Дальше доступен раздел [«Обновления»](docs/setup.md#updates). Костёр проверяет подпись релиза и скачивает пакет автоматически. Установка по умолчанию требует подтверждения.
 
 ## Первый запуск
 
@@ -28,7 +30,7 @@
 
 [Как подключить друзей, управлять с другого ПК и сохранить мир →](docs/setup.md)
 
-Поддерживаются готовые установки Vanilla, Forge, NeoForge, Fabric, Quilt и запуск выбранного серверного JAR. В релизе нет Java, игры, модов и миров. Версия для Linux собрана, проверка запуска на Linux ещё предстоит.
+Поддерживаются готовые установки Vanilla, Forge, NeoForge, Fabric, Quilt и запуск выбранного серверного JAR. В релизе нет Java, игры, модов и миров. Для Linux x64 запуск панели, обновление и откат проверены в изолированном контейнере.
 
 ## Лицензия
 

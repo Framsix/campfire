@@ -5,6 +5,7 @@ use std::process::{ChildStdin, Stdio};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 #[derive(Default)]
 pub struct Run {
+    pub updates: update::Updates,
     pub id: String,
     pub status: String,
     pub busy: String,
@@ -33,6 +34,7 @@ pub struct Run {
 }
 impl Run {
     pub fn idle(&self) -> Result<()> {
+        ensure!(!self.updates.switching(), "Идёт перезапуск панели");
         ensure!(
             self.pid == 0 && self.busy.is_empty(),
             "Сначала останови сервер и дождись завершения операции"
@@ -222,6 +224,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
     r.port = port;
     r.input = child.stdin.take();
     r.status = "starting".into();
+    r.updates.failed_stop = false;
     r.tps = None;
     r.mspt = None;
     r.heap.clear();
@@ -282,6 +285,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
             let _ = fs::remove_file("data/v2/game.pid");
             r.push(&format!("Java завершена · {code:?}"));
             if !normal {
+                r.updates.failed_stop = true;
                 r.error = "Процесс Java завершился с ошибкой. Проверь консоль.".into()
             }
         }
@@ -290,6 +294,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
             && p.world().is_ok_and(|w| w.join("level.dat").exists())
         {
             if let Err(e) = job(&a, &p, "stop", None) {
+                a.run.lock().unwrap().updates.failed_stop = true;
                 a.warn(e.to_string());
                 return;
             }

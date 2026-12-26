@@ -78,7 +78,7 @@ impl App {
         let r = self.run.lock().unwrap();
         ensure!(r.id == id, "Смена сборки");
         Ok(
-            json!({"id":id,"version":env!("CARGO_PKG_VERSION"),"remote":remote,"profiles":ids,"pack":pack,"status":r.status,"busy":r.busy,"pid":r.pid,"started":r.started,"next":r.next,"error":if err.is_empty(){&r.error}else{&err},"logs":r.lines,"net":r.net,"dev":r.devices,"listeners":r.listeners,"admin":r.admin,"metric":r.metric,"players":r.players,"host":sysinfo::System::host_name(),"os":std::env::consts::OS,"path":std::env::current_dir()?}),
+            json!({"id":id,"version":env!("CARGO_PKG_VERSION"),"updates":r.updates.view(false),"remote":remote,"profiles":ids,"pack":pack,"status":r.status,"busy":r.busy,"pid":r.pid,"started":r.started,"next":r.next,"error":if err.is_empty(){&r.error}else{&err},"logs":r.lines,"net":r.net,"dev":r.devices,"listeners":r.listeners,"admin":r.admin,"metric":r.metric,"players":r.players,"host":sysinfo::System::host_name(),"os":std::env::consts::OS,"path":std::env::current_dir()?}),
         )
     }
     fn dispatch(self: Arc<Self>, v: Value, remote: bool) -> Result<Value> {
@@ -99,6 +99,10 @@ impl App {
             .actions
             .try_lock()
             .map_err(|_| anyhow::anyhow!("Идёт другая операция"))?;
+        ensure!(
+            !self.run.lock().unwrap().updates.switching(),
+            "Перезапуск панели"
+        );
         match op {
             "select" => {
                 let mut r = self.run.lock().unwrap();
@@ -193,6 +197,13 @@ async fn route(api: Api, v: Value) -> Result<Value> {
     let app = api.app;
     let remote = api.peer.is_some();
     let op = txt(&v, "op");
+    if op == "update" && (!app.client || txt(&v, "target") == "local") {
+        ensure!(
+            !remote || txt(&v, "target") == "server",
+            "Неверная цель обновления"
+        );
+        return Ok(json!({"ok":update::request(&app,&v)?}));
+    }
     if !remote && op == "quit" {
         let _g = app
             .actions
@@ -274,16 +285,28 @@ async fn endpoint(
 fn asset(mime: &'static str, data: &'static [u8]) -> Response {
     ([("content-type",mime),("x-content-type-options","nosniff"),("cache-control","no-store"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")],data).into_response()
 }
-#[tokio::main]
-async fn main() {
-    if let Err(e) = boot().await {
+fn main() {
+    if let Err(e) = launch_panel() {
         eprintln!("{e:#}");
         if Path::new("data/v2").is_dir() {
             let _ = atomic(Path::new("data/v2/start-error.txt"), format!("{e:#}"));
         }
+        std::process::exit(1);
     }
 }
-async fn boot() -> Result<()> {
+fn launch_panel() -> Result<()> {
+    if update::helper()? {
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Runtime::new()?;
+    let switch = runtime.block_on(boot())?;
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    if let Some(client) = switch {
+        update::finish(client)?;
+    }
+    Ok(())
+}
+async fn boot() -> Result<Option<bool>> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<_> = std::env::args().collect();
     let client =
@@ -320,7 +343,7 @@ async fn boot() -> Result<()> {
         {
             open::that_detached(url)?;
         }
-        return Ok(());
+        return Ok(None);
     }
     let ids = if !client { profiles() } else { vec![] };
     let id = ["data/v2/selected.txt", "data/profile.txt"]
@@ -335,8 +358,11 @@ async fn boot() -> Result<()> {
     } else {
         net::load()?
     };
+    let mut updates = update::load(client).unwrap_or_else(|e| update::disabled(e));
+    updates.trial = args.iter().any(|a| a == "--trial");
     let app = Arc::new(App {
         run: Mutex::new(Run {
+            updates,
             id,
             status: "idle".into(),
             net: n,
@@ -358,7 +384,7 @@ async fn boot() -> Result<()> {
     let api = Api {
         epoch: 0,
         app: app.clone(),
-        local,
+        local: local.clone(),
         secret,
         peer: None,
     };
@@ -395,9 +421,15 @@ async fn boot() -> Result<()> {
         .route("/api", post(endpoint))
         .with_state(api);
     atomic(Path::new(&link), &url)?;
-    if !headless {
-        let _ = open::that_detached(&url);
-    }
+    let ready = app.clone();
+    tokio::spawn(async move {
+        if let Err(e) = update::confirm(ready.clone(), local, url, headless).await {
+            ready.warn(format!("Проверка обновления · {e:#}"));
+            if ready.run.lock().unwrap().updates.trial {
+                ready.quit.notify_one();
+            }
+        }
+    });
     let signal = app.clone();
     ctrlc::set_handler(move || {
         let mut r = signal.run.lock().unwrap();
@@ -407,13 +439,15 @@ async fn boot() -> Result<()> {
             let _ = r.send("stop");
         }
     })?;
+    let shutdown = app.clone();
     axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move { app.quit.notified().await })
+    .with_graceful_shutdown(async move { shutdown.quit.notified().await })
     .await?;
     let _ = fs::remove_file(&link);
     drop(lock);
-    Ok(())
+    let switching = app.run.lock().unwrap().updates.applying;
+    Ok(switching.then_some(client))
 }

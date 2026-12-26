@@ -29,6 +29,7 @@ import {
   Search,
   Maximize2,
   Minimize2,
+  Download,
 } from "lucide-react";
 import * as charts from "echarts/core";
 import { LineChart } from "echarts/charts";
@@ -64,6 +65,7 @@ const pages = [
   "Сеть и доступ",
   "Сборки",
   "Настройки",
+  "Обновления",
 ];
 const icons = [
   House,
@@ -76,6 +78,7 @@ const icons = [
   Network,
   Layers,
   SlidersHorizontal,
+  Download,
 ];
 const states: V = {
   idle: "Остановлен",
@@ -128,6 +131,8 @@ function Row({
 }
 function App() {
   const [s, set] = useState<V>({}),
+    [localUpdate, setLocalUpdate] = useState<V | null>(null),
+    [later, defer] = useState<string[]>([]),
     [page, go] = useState(0),
     [err, error] = useState(""),
     [msg, notify] = useState(""),
@@ -173,6 +178,30 @@ function App() {
     refresh();
     let i = setInterval(refresh, 2600);
     return () => clearInterval(i);
+  }, [closed]);
+  // Keep the PC updater available even when the server is offline or not paired.
+  useEffect(() => {
+    if (closed) return;
+    let active = true;
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const v = await api("update", { action: "status", target: "local" });
+        if (active && v.ok) setLocalUpdate(v.ok);
+      } catch {
+        /* The app may be restarting on a new loopback port. */
+      } finally {
+        busy = false;
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 2600);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [closed]);
   const nav = (i: number) => {
     if (i === page) {
@@ -244,6 +273,57 @@ function App() {
     page,
   };
   const exit = () => act("quit");
+  const updates: V[] = [
+    localUpdate,
+    localUpdate?.client && !pair && s.remote ? s.updates : null,
+  ].filter(Boolean);
+  const notice = updates.find(
+    (u) =>
+      (u.state.latest || u.state.result.message) &&
+      !later.includes(
+        String(u.client) + u.state.latest + u.state.result.message,
+      ),
+  );
+  const updateAction = async (u: V, action: string, settings?: V) => {
+    if (pending) return;
+    if (
+      action === "install" &&
+      dirty.current &&
+      !confirm(
+        "При перезапуске панели несохранённые изменения пропадут. Продолжить?",
+      )
+    )
+      return;
+    const target = u.client || !localUpdate?.client ? "local" : "server";
+    wait(true);
+    try {
+      const r = await api("update", {
+        target,
+        action,
+        version: u.state.latest,
+        settings,
+      });
+      if (r.error) throw Error(r.error);
+      if (!r.ok) throw Error("Проверь подключение к серверу");
+      if (target === "local") {
+        const response = await api("update", { target, action: "status" });
+        if (response.ok) setLocalUpdate(response.ok);
+      } else await refresh();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      wait(false);
+    }
+  };
+  const updatePanel = updates.map((u) => (
+    <UpdatePanel
+      key={String(u.client)}
+      unit={u}
+      pending={pending}
+      playing={!u.client && !!s.pid}
+      action={updateAction}
+    />
+  ));
   const toastBox = msg ? (
     <div role="status" onClick={() => notify("")} className="toast">
       {msg}
@@ -310,6 +390,15 @@ function App() {
               </Btn>
               <Btn onClick={exit}>Закрыть</Btn>
             </div>
+            {localUpdate?.client && (
+              <details className="offline-update">
+                <summary>
+                  Обновления ПК ·{" "}
+                  {localUpdate.state.latest || localUpdate.version}
+                </summary>
+                {updatePanel}
+              </details>
+            )}
           </div>
         </div>
         {toastBox}
@@ -335,12 +424,13 @@ function App() {
             return (
               <Btn
                 key={l}
-                disabled={!p && ![0, 7, 8, 1].includes(i)}
+                disabled={!p && ![0, 7, 8, 1, 10].includes(i)}
                 aria-current={page === i ? "page" : undefined}
                 onClick={() => nav(i)}
               >
                 <Icon />
                 {l}
+                {i === 10 && notice && <span className="hot">●</span>}
               </Btn>
             );
           })}
@@ -377,6 +467,44 @@ function App() {
             <RefreshCw />
           </Btn>
         </header>
+        {page !== 10 && notice && (
+          <div className="notice update-notice">
+            <Download />
+            <span>
+              {notice.client ? "Клиент ПК" : "Сервер"} ·{" "}
+              {notice.state.result.message ||
+                (notice.state.queued
+                  ? "Установка запланирована"
+                  : "Доступна версия " + notice.state.latest)}
+            </span>
+            <Btn onClick={() => nav(10)}>Подробнее</Btn>
+            {notice.state.ready &&
+              !notice.state.queued &&
+              !notice.state.result.message &&
+              !notice.state.task && (
+                <Btn
+                  disabled={pending}
+                  onClick={() => updateAction(notice, "install")}
+                >
+                  {!notice.client && s.pid
+                    ? "После остановки"
+                    : "Обновить сейчас"}
+                </Btn>
+              )}
+            <Btn
+              onClick={() =>
+                defer([
+                  ...later,
+                  String(notice.client) +
+                    notice.state.latest +
+                    notice.state.result.message,
+                ])
+              }
+            >
+              Позже
+            </Btn>
+          </div>
+        )}
         {err && (
           <div className="notice">Последние полученные данные. {err}</div>
         )}
@@ -389,7 +517,22 @@ function App() {
         )}
         {s.busy && <p className="notice">{s.busy}…</p>}
         <div key={s.id + "-" + page} className="body">
-          {page === 7 ? (
+          {page === 10 ? (
+            <>
+              <p>
+                Проверка при запуске и каждые 6 часов. Костёр загружает релизы
+                из GitHub и проверяет подпись Ed25519 и SHA-256. На сервере
+                установка ждёт остановки игры и завершения бэкапа.
+              </p>
+              {updatePanel}
+              {s.remote && !s.updates && (
+                <p>
+                  Для удалённого обновления сервера один раз установи на него
+                  beta.5 или новее вручную. Сейчас на сервере {s.version}.
+                </p>
+              )}
+            </>
+          ) : page === 7 ? (
             <Connection {...ctx} />
           ) : page === 8 || (!p && page !== 1) ? (
             <Profiles {...ctx} />
@@ -412,6 +555,145 @@ function App() {
       </main>
       {toastBox}
     </div>
+  );
+}
+function UpdatePanel({ unit, playing, pending, action }: V) {
+  const u = unit.state,
+    prefs = u.settings,
+    title = unit.client ? "Клиент ПК" : "Сервер";
+  const disabled = pending || !!u.task || u.applying;
+  const change = (patch: V) => action(unit, "settings", { ...prefs, ...patch });
+  const toggle = (key: string, label: string, desc: string) => (
+    <Row title={label} desc={desc}>
+      <input
+        aria-label={title + " · " + label}
+        type="checkbox"
+        checked={prefs[key]}
+        onChange={(e) => {
+          const value = e.target.checked;
+          if (
+            key === "automatic" &&
+            value &&
+            !confirm(
+              "Устанавливать подписанные обновления без подтверждения? Панель будет перезапускаться. Несохранённые изменения могут пропасть.",
+            )
+          )
+            return;
+          change(
+            key === "automatic" && value
+              ? { check: true, download: true, automatic: true }
+              : { [key]: value, ...(!value ? { automatic: false } : {}) },
+          );
+        }}
+      />
+    </Row>
+  );
+  return (
+    <article className="update-panel">
+      <div className="between">
+        <h2>
+          {title} · {unit.os === "windows" ? "Windows" : "Linux"}
+        </h2>
+        <span className={u.ready ? "ok" : "hot"}>
+          {unit.version}
+          {u.latest ? " → " + u.latest : ""}
+        </span>
+      </div>
+      <p aria-live="polite">
+        {u.applying
+          ? "Перезапуск панели…"
+          : u.task ||
+            (u.queued
+              ? playing
+                ? "Ждём остановки Minecraft"
+                : "Подготовка установки"
+              : u.ready
+                ? "Подпись и файл проверены"
+                : u.latest
+                  ? "Новая версия доступна"
+                  : u.checked && !u.error
+                    ? "Обновлений нет"
+                    : "Проверка доступна вручную")}
+        {u.checked ? " · " + date(u.checked) : ""}
+      </p>
+      {u.error && (
+        <p className="red" role="alert">
+          {u.error}
+        </p>
+      )}
+      {u.result.message && (
+        <div className="notice">
+          {u.result.message}
+          <Btn disabled={disabled} onClick={() => action(unit, "dismiss")}>
+            Скрыть
+          </Btn>
+        </div>
+      )}
+      {u.notes && (
+        <details open>
+          <summary>Что нового</summary>
+          <p>{u.notes}</p>
+        </details>
+      )}
+      <div className="actions">
+        {u.queued ? (
+          <Btn disabled={disabled} onClick={() => action(unit, "cancel")}>
+            Отменить установку
+          </Btn>
+        ) : (
+          <>
+            {u.latest && (
+              <Btn
+                className="primary"
+                disabled={disabled}
+                onClick={() => action(unit, u.ready ? "install" : "download")}
+              >
+                {u.ready
+                  ? playing
+                    ? "Обновить после остановки Minecraft"
+                    : "Обновить сейчас"
+                  : "Скачать обновление"}
+              </Btn>
+            )}
+            <Btn disabled={disabled} onClick={() => action(unit, "check")}>
+              <RefreshCw /> Проверить обновления
+            </Btn>
+          </>
+        )}
+      </div>
+      <fieldset disabled={disabled || u.queued}>
+        <Row
+          title="Канал обновлений"
+          desc="Beta включает стабильные и предварительные версии. Понижения версии не будет."
+        >
+          <select
+            aria-label={title + " · Канал обновлений"}
+            value={prefs.channel}
+            onChange={(e) => change({ channel: e.target.value })}
+          >
+            <option value="stable">Stable</option>
+            <option value="beta">Beta</option>
+          </select>
+        </Row>
+        {toggle(
+          "check",
+          "Проверять автоматически",
+          "При запуске и каждые 6 часов",
+        )}
+        {toggle(
+          "download",
+          "Скачивать автоматически",
+          "Подготовить файл для установки",
+        )}
+        {toggle(
+          "automatic",
+          "Устанавливать автоматически",
+          unit.client
+            ? "Клиент перезапустится без подтверждения."
+            : "Только при остановленной игре, без подтверждения.",
+        )}
+      </fieldset>
+    </article>
   );
 }
 function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {

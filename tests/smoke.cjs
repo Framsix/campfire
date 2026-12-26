@@ -79,6 +79,17 @@ async function run() {
     JSON.stringify({ xms: 1, xmx: 2, keep: 10, preventSleep: false }),
   );
   write("servers/Other/server.properties", "");
+  const settings = {
+    channel: "beta",
+    check: false,
+    download: true,
+    automatic: false,
+  };
+  for (const tag of ["pc", "server"])
+    write(
+      "data/v2/updates-" + tag + "/settings.json",
+      JSON.stringify(settings),
+    );
   await start();
   let state = () => api("state");
   assert.equal((await state()).pack.cfg.keep, 3);
@@ -120,6 +131,19 @@ async function run() {
     await page.screenshot({ path: path.join(process.env.TEMP_K2, n + ".png") });
   };
   await shot("home");
+  await nav(10);
+  const channel = page.getByLabel("Сервер · Канал обновлений");
+  await channel.selectOption("stable");
+  await wait(
+    async () => (await state()).updates.state.settings.channel === "stable",
+  );
+  await wait(async () => (await channel.inputValue()) === "stable");
+  await shot("updates");
+  await channel.selectOption("beta");
+  await wait(
+    async () => (await state()).updates.state.settings.channel === "beta",
+  );
+  await nav(0);
   await page
     .locator(".banner [role=status]", { hasText: "Остановлен" })
     .waitFor();
@@ -276,6 +300,16 @@ async function run() {
   await start(true);
   await page.goto(url);
   await page.getByText("Выбрать Koster2.key").waitFor();
+  await page.locator(".offline-update summary").click();
+  await page.getByLabel("Клиент ПК · Канал обновлений").selectOption("stable");
+  await wait(
+    () =>
+      JSON.parse(read("data/v2/updates-pc/settings.json")).channel === "stable",
+  );
+  assert.equal(
+    JSON.parse(read("data/v2/updates-server/settings.json")).channel,
+    "beta",
+  );
   await api("quit");
   await wait(() => child.exitCode !== null);
   console.log("Smoke passed");

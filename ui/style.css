@@ -581,6 +581,38 @@ form input {
 .notice button {
   margin-left: auto;
 }
+.update-notice,
+.update-panel .between {
+  flex-wrap: wrap;
+}
+.update-notice span {
+  flex: 1 1 200px;
+}
+.update-notice button {
+  margin-left: 0;
+}
+.update-panel .actions {
+  margin-bottom: 12px;
+}
+.offline-update {
+  margin-top: 18px;
+}
+.offline-update .update-panel {
+  padding: 14px;
+  margin-top: 12px;
+}
+.update-panel details p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.update-panel summary,
+.offline-update summary {
+  cursor: pointer;
+  color: var(--hot);
+}
+.overview > .update-notice {
+  flex-shrink: 0;
+}
 .toast {
   position: fixed;
   bottom: 24px;

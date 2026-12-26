@@ -132,6 +132,35 @@ async fn tls_round_trip() {
         .await
         .unwrap();
     assert_eq!(s["ok"]["remote"], true);
+    let update = |target: &str, action: &str| {
+        c.post(format!("https://{addr}/api"))
+            .bearer_auth(&secret)
+            .json(&json!({"op":"update","target":target,"action":action,"version":"999.0.0"}))
+    };
+    let remote = update("server", "status")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(remote["ok"]["client"], false);
+    assert_eq!(remote["ok"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(remote["ok"]["state"]["settings"]["automatic"], false);
+    for (target, action) in [
+        ("local", "status"),
+        ("server", "install"),
+        ("server", "download"),
+    ] {
+        let response = update(target, action)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert!(response["error"].is_string());
+    }
     let wrong = reqwest::Client::builder()
         .no_proxy()
         .tls_built_in_root_certs(false)

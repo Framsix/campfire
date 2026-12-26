@@ -2,6 +2,9 @@ target/
 node_modules/
 dist/
 *.key
+*.dpapi
+.campfire-helper-*
+release-out/
 data/
 servers/
 backups/

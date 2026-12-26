@@ -8,6 +8,7 @@ mod mods;
 mod net;
 mod profile;
 mod runtime;
+mod update;
 include!("control.rs");
 #[cfg(test)]
 mod tests;
