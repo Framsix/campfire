@@ -1,0 +1,1521 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  House,
+  Terminal,
+  Users,
+  Boxes,
+  SlidersHorizontal,
+  Activity,
+  History,
+  Network,
+  Layers,
+  Settings,
+  Power,
+  RefreshCw,
+  Play,
+  Square,
+  RotateCcw,
+  ArrowRight,
+  Copy,
+  Menu,
+  Check,
+  Save,
+  AlertTriangle,
+  ChevronRight,
+  HardDrive,
+  Clock,
+  Folder,
+  Search,
+} from "lucide-react";
+import * as charts from "echarts/core";
+import { LineChart } from "echarts/charts";
+import { TooltipComponent, GridComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import "./style.css";
+charts.use([LineChart, TooltipComponent, GridComponent, CanvasRenderer]);
+type V = Record<string, any>;
+const key = location.hash.slice(1) || sessionStorage.getItem("k2") || "";
+sessionStorage.setItem("k2", key);
+history.replaceState(null, "", "/");
+const api = async (op: string, args: V = {}) => {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + key,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ...args, op }),
+    signal: AbortSignal.timeout(26000),
+  });
+  if (!r.ok) throw Error("Сессия истекла. Открой Костёр с ярлыка.");
+  return await r.json();
+};
+const pages = [
+  "Обзор",
+  "Консоль",
+  "Игроки",
+  "Мир и сервер",
+  "Моды",
+  "Производительность",
+  "Резервные копии",
+  "Сеть и доступ",
+  "Сборки",
+  "Настройки",
+];
+const icons = [
+  House,
+  Terminal,
+  Users,
+  Settings,
+  Boxes,
+  Activity,
+  History,
+  Network,
+  Layers,
+  SlidersHorizontal,
+];
+const states: V = {
+  idle: "Остановлен",
+  online: "Работает",
+  starting: "Загружается",
+  stopping: "Останавливается",
+};
+const bytes = (n: number) =>
+  n == null
+    ? "—"
+    : n >= 1073741824
+      ? (n / 1073741824).toFixed(1) + " ГБ"
+      : (n / 1048576).toFixed(0) + " МБ";
+const date = (t: number) =>
+  new Date(t * 1000).toLocaleString("ru-RU", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const dur = (t: number) =>
+  Math.floor(t / 3600) + " ч " + Math.floor((t % 3600) / 60) + " мин";
+const flag = (o: V, k: string) => o[k] === true || o[k] === "true";
+const Btn = ({
+  children,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
+  <button type="button" {...props}>
+    {children}
+  </button>
+);
+function Row({
+  title,
+  desc,
+  children,
+}: {
+  title: string;
+  desc?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="row">
+      <div>
+        <strong>{title}</strong>
+        {desc && <small>{desc}</small>}
+      </div>
+      {children}
+    </div>
+  );
+}
+function App() {
+  const [s, set] = useState<V>({}),
+    [page, go] = useState(0),
+    [err, error] = useState(""),
+    [msg, notify] = useState(""),
+    [pair, setPair] = useState(false),
+    [pending, wait] = useState(false),
+    [menu, toggle] = useState(false),
+    [closed, close] = useState(false);
+  const dirty = useRef(false),
+    timer = useRef(0),
+    seq = useRef(0),
+    active = useRef(false);
+  function toast(t: string) {
+    notify(t);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => notify(""), 4500);
+  }
+  async function refresh() {
+    if (active.current) return;
+    active.current = true;
+    const i = ++seq.current;
+    try {
+      const r = await api("state");
+      if (i !== seq.current) return;
+      if (r.pair) {
+        setPair(true);
+        return;
+      }
+      if (r.error) {
+        if (r.client) setPair(true);
+        throw Error(r.error);
+      }
+      setPair(false);
+      set(r.ok);
+      error("");
+    } catch (e: any) {
+      error(e.message);
+    } finally {
+      active.current = false;
+    }
+  }
+  useEffect(() => {
+    if (closed) return;
+    refresh();
+    let i = setInterval(refresh, 2600);
+    return () => clearInterval(i);
+  }, [closed]);
+  const nav = (i: number) => {
+    if (i === page) {
+      toggle(false);
+      return;
+    }
+    if (dirty.current && !confirm("Отменить несохранённые изменения?")) return;
+    dirty.current = false;
+    go(i);
+    toggle(false);
+  };
+  async function act(op: string, args: V = {}, note = "") {
+    if (pending) return false;
+    if (
+      ["select", "quit", "forget", "start"].includes(op) &&
+      dirty.current &&
+      !confirm("Продолжить без сохранения изменений?")
+    )
+      return false;
+    wait(true);
+    seq.current++;
+    try {
+      let r = await api(op, { id: s.id, ...args });
+      if (r.error) throw Error(r.error);
+      if (op === "quit") {
+        close(true);
+        return true;
+      }
+      if (["save", "network", "select", "mods"].includes(op))
+        dirty.current = false;
+      if (op === "forget") {
+        set({});
+        setPair(true);
+      }
+      if (op === "select") go(0);
+      if (note || r.ok === "busy")
+        toast(
+          r.ok === "busy"
+            ? "Задача выполняется. Следи за статусом в панели."
+            : note,
+        );
+      await refresh();
+      return true;
+    } catch (e: any) {
+      toast(e.message);
+      return false;
+    } finally {
+      wait(false);
+    }
+  }
+  const p = s.pack,
+    m = s.metric || {},
+    online = s.status === "online",
+    idle = s.status === "idle",
+    locked = pending || !!s.busy || !!err;
+  const ctx = {
+    s,
+    p,
+    m,
+    online,
+    idle,
+    locked,
+    act,
+    nav,
+    toast,
+    dirty,
+    refresh,
+    page,
+  };
+  const exit = () => act("quit");
+  const toastBox = msg ? (
+    <div role="status" onClick={() => notify("")} className="toast">
+      {msg}
+    </div>
+  ) : null;
+  if (closed)
+    return (
+      <section className="center">
+        <h1>Панель закрыта</h1>
+        <p>Теперь можно закрыть вкладку.</p>
+      </section>
+    );
+  if (pair || !s.version)
+    return (
+      <section className="center">
+        <div className="connect">
+          <div className="art"></div>
+          <div className="inset">
+            <div className="brand">
+              <img src="/fire.svg" />
+              Костёр
+            </div>
+            <h1>
+              {pair
+                ? "Подключение к серверу"
+                : err
+                  ? "Нет связи с панелью"
+                  : "Подключаюсь…"}
+            </h1>
+            {err && <p role="alert">{err}</p>}
+            {pair && (
+              <>
+                <p>
+                  На сервере открой «Сеть и доступ», включи управление и
+                  сохрани настройки. Перенеси файл <b>data/v2/Koster2.key</b> на
+                  этот ПК и выбери его здесь. Друзьям этот ключ не нужен.
+                </p>
+                <label className="file">
+                  Выбрать Koster2.key
+                  <input
+                    type="file"
+                    accept=".key"
+                    onChange={async (e) => {
+                      try {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        if (f.size > 10000) throw Error();
+                        const ticket = JSON.parse(await f.text());
+                        if (!ticket.cert) throw Error();
+                        await act("pair", { ticket });
+                      } catch {
+                        toast("Нужен файл ключа Костра 2.0");
+                      }
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </>
+            )}
+            <div className="actions">
+              <Btn onClick={refresh}>
+                <RefreshCw />
+                Повторить
+              </Btn>
+              <Btn onClick={exit}>Закрыть</Btn>
+            </div>
+          </div>
+        </div>
+        {toastBox}
+      </section>
+    );
+  return (
+    <div className={"app " + (menu ? "opened" : "")}>
+      <aside>
+        <div className="brand">
+          <img src="/fire.svg" />
+          Костёр <small>2.0 β</small>
+        </div>
+        <button className="profile" onClick={() => nav(8)}>
+          <strong>{p?.cfg.name || "Выбрать сборку"}</strong>
+          <small className={online ? "ok" : ""}>● {states[s.status]}</small>
+          <ChevronRight />
+        </button>
+        <nav>
+          {pages.map((l, i) => {
+            let Icon = icons[i];
+            return (
+              <Btn
+                key={l}
+                disabled={!p && ![0, 7, 8, 1].includes(i)}
+                aria-current={page === i ? "page" : undefined}
+                onClick={() => nav(i)}
+              >
+                <Icon />
+                {l}
+              </Btn>
+            );
+          })}
+        </nav>
+        <div className="bottom">
+          <div className="machine">
+            <HardDrive />
+            <div>
+              {s.host}
+              <small>
+                {s.remote ? "Управление по LAN" : "Этот компьютер"} · {s.os}
+              </small>
+            </div>
+          </div>
+          <Btn
+            onClick={exit}
+            disabled={pending || (!s.remote && (!idle || !!s.busy))}
+          >
+            <Power />
+            Закрыть панель
+          </Btn>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <Btn className="hamb" onClick={() => toggle(!menu)}>
+            <Menu />
+          </Btn>
+          <h1>{pages[page]}</h1>
+          <span className={err ? "red" : "ok"}>
+            {err ? "Связь прервана" : "● На связи"}
+          </span>
+          <Btn title="Обновить" aria-label="Обновить" onClick={refresh}>
+            <RefreshCw />
+          </Btn>
+        </header>
+        {err && (
+          <div className="notice">Последние полученные данные. {err}</div>
+        )}
+        {s.error && (
+          <div className="notice">
+            <AlertTriangle />
+            {s.error}
+            <Btn onClick={() => act("dismiss")}>Скрыть</Btn>
+          </div>
+        )}
+        {s.busy && <p className="notice">{s.busy}…</p>}
+        <div key={s.id + "-" + page} className="body">
+          {page === 7 ? (
+            <Connection {...ctx} />
+          ) : page === 8 || (!p && page !== 1) ? (
+            <Profiles {...ctx} />
+          ) : page === 0 ? (
+            <Home {...ctx} />
+          ) : page === 1 ? (
+            <Console {...ctx} />
+          ) : page === 2 ? (
+            <Players {...ctx} />
+          ) : page === 4 ? (
+            <Mods {...ctx} />
+          ) : page === 5 ? (
+            <Stats {...ctx} />
+          ) : page === 6 ? (
+            <Backups {...ctx} />
+          ) : (
+            <SettingsPanel {...ctx} />
+          )}
+        </div>
+      </main>
+      {toastBox}
+    </div>
+  );
+}
+function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
+  return (
+    <>
+      <article>
+        <h2>Серверные сборки</h2>
+        <p>
+          Скопируй распакованную сборку в отдельную папку внутри{" "}
+          <code>{s.path}/servers</code> на сервере. Костёр обновит список
+          автоматически. Запускай только доверенные сборки.
+        </p>
+        {s.profiles.map((v: string) => (
+          <Row
+            key={v}
+            title={v === s.id && p ? p.cfg.name : v}
+            desc={"servers/" + v}
+          >
+            {v === s.id && p ? (
+              <Btn onClick={() => nav(3)}>
+                Настроить <ArrowRight />
+              </Btn>
+            ) : (
+              <Btn
+                disabled={locked || !idle}
+                onClick={() => act("select", { id: v })}
+              >
+                Выбрать
+              </Btn>
+            )}
+          </Row>
+        ))}
+        {!s.profiles.length && (
+          <p>Пока нет сборок. Пример папки — servers/survival.</p>
+        )}
+        <div className="actions">
+          <Btn onClick={refresh}>
+            <RefreshCw />
+            Проверить папки
+          </Btn>
+          <Btn onClick={() => nav(7)}>
+            <Network />
+            Сеть и доступ
+          </Btn>
+        </div>
+      </article>
+      <article>
+        <h2>Подготовка к первому запуску</h2>
+        <p>
+          Поддерживаются установленные Forge, NeoForge, Fabric, Quilt и
+          серверные JAR. Скрипты из сборок автоматически не запускаются.
+        </p>
+        <p>
+          Установи подходящую для сборки Java или помести её в папку runtime.
+          Другие версии можно положить в runtimes/имя/bin и выбрать в настройках
+          профиля.
+        </p>
+      </article>
+    </>
+  );
+}
+function Home(x: V) {
+  const { s, p, m, act, locked, online, idle, nav, toast } = x;
+  return (
+    <>
+      <section className="banner">
+        <h2>{p.cfg.name}</h2>
+        <p>
+          {[
+            p.version,
+            p.mc && "Minecraft " + p.mc,
+            p.loader,
+            p.mods.length +
+              " " +
+              ({ one: "мод", few: "мода", many: "модов", other: "модов" } as V)[
+                new Intl.PluralRules("ru").select(p.mods.length)
+              ],
+          ]
+            .filter(Boolean)
+            .join("  ·  ")}
+        </p>
+        <div className="actions">
+          {idle ? (
+            <Btn
+              className="primary"
+              disabled={locked || !!p.launchError}
+              onClick={() => act("start")}
+            >
+              <Play />
+              Запустить
+            </Btn>
+          ) : (
+            <>
+              <Btn
+                disabled={locked || s.status === "stopping"}
+                onClick={() =>
+                  confirm("Остановить игру для всех?") && act("stop")
+                }
+              >
+                <Square />
+                Остановить
+              </Btn>
+              <Btn
+                disabled={locked || !online}
+                onClick={() =>
+                  confirm("Перезапустить сервер?") && act("restart")
+                }
+              >
+                <RotateCcw />
+                Перезапустить
+              </Btn>
+            </>
+          )}
+          <Btn onClick={() => nav(3)}>Настроить</Btn>
+        </div>
+      </section>
+      {(p.launchError || !p.eula || !p.java) && (
+        <div className="notice">
+          {p.launchError ||
+            (!p.eula
+              ? "Перед запуском прими EULA в разделе «Мир и сервер»."
+              : "Не найдена Java. Выбери runtime в настройках.")}
+        </div>
+      )}
+      <section className="strip">
+        {[
+          [
+            "Игроки",
+            s.players.length + " / " + (p.props["max-players"] || 20),
+            2,
+          ],
+          ["TPS", online ? (m.tps ?? "—") : "—", 5],
+          ["Память Java", bytes(m.rss), 5],
+          [
+            "Время работы",
+            s.pid ? dur(Math.max(0, (m.at || s.started) - s.started)) : "—",
+            5,
+          ],
+        ].map(([k, v, i]) => (
+          <button key={k} onClick={() => nav(i)}>
+            <small>
+              {k} <ChevronRight />
+            </small>
+            <strong>{v}</strong>
+          </button>
+        ))}
+      </section>
+      <div className="grid">
+        <Console {...x} brief />
+        <article>
+          <h2>Подключение</h2>
+          {s.listeners.length ? (
+            s.listeners.map((a: string) => (
+              <Row
+                key={a}
+                title={a.startsWith("100.") ? "Tailscale" : "Домашняя сеть"}
+                desc={a}
+              >
+                <Btn
+                  aria-label="Скопировать адрес"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(a)
+                      .then(() => toast("Адрес скопирован"))
+                  }
+                >
+                  <Copy />
+                </Btn>
+              </Row>
+            ))
+          ) : (
+            <p>
+              {online
+                ? "Нет активных игровых подключений к сети. Проверь интерфейсы."
+                : "Адреса появятся после загрузки мира."}
+            </p>
+          )}
+          <Btn onClick={() => nav(7)}>
+            Проверить сеть <ArrowRight />
+          </Btn>
+          <hr />
+          <h2>Копии мира</h2>
+          <p>
+            {p.copies.length
+              ? "Последняя копия · " +
+                date(Math.max(...p.copies.map((c: V) => c.time)))
+              : "Копий пока нет"}
+          </p>
+          <Btn onClick={() => nav(6)}>
+            Все копии <ArrowRight />
+          </Btn>
+        </article>
+      </div>
+    </>
+  );
+}
+function Console({ s, act, locked, online, brief, nav }: V) {
+  const [cmd, change] = useState(""),
+    [q, search] = useState(""),
+    [pause, hold] = useState(false);
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!pause && el.current) el.current.scrollTop = el.current.scrollHeight;
+  }, [s.logs, pause]);
+  return (
+    <article className={"console " + (brief ? "brief" : "")}>
+      <div className="between">
+        {brief ? (
+          <>
+            <h2>Консоль</h2>
+            <Btn onClick={() => nav(1)}>
+              Развернуть <ArrowRight />
+            </Btn>
+          </>
+        ) : (
+          <>
+            <input
+              aria-label="Поиск по консоли"
+              placeholder="Поиск по консоли"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+            <Btn onClick={() => hold(!pause)}>
+              {pause ? "К последней строке" : "Пауза прокрутки"}
+            </Btn>
+          </>
+        )}
+      </div>
+      <div className="output" ref={el}>
+        {!s.logs.length && "Здесь появятся сообщения сервера."}
+        {s.logs
+          .filter((t: string) => t.toLowerCase().includes(q.toLowerCase()))
+          .map((l: string, i: number) => (
+            <div
+              key={i}
+              className={
+                /ERROR|FATAL|Exception/.test(l)
+                  ? "red"
+                  : /WARN/.test(l)
+                    ? "hot"
+                    : ""
+              }
+            >
+              {l}
+            </div>
+          ))}
+      </div>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (cmd && (await act("cmd", { cmd }))) change("");
+        }}
+      >
+        <input
+          disabled={!online || locked}
+          value={cmd}
+          onChange={(e) => change(e.target.value)}
+          aria-label="Команда"
+          placeholder={
+            online
+              ? "Введи команду без /"
+              : s.status === "starting"
+                ? "Дождись загрузки мира"
+                : "Сервер не запущен"
+          }
+        />
+        <button
+          className="primary"
+          aria-label="Отправить"
+          disabled={!online || locked || !cmd}
+        >
+          <ArrowRight />
+        </button>
+      </form>
+    </article>
+  );
+}
+function Players({ s, p, act, locked, online }: V) {
+  const [name, n] = useState("");
+  const valid = /^[a-zA-Z0-9_]{1,16}$/.test(name);
+  const cmd = (c: string) =>
+    act("cmd", { cmd: c + " " + name }, "Команда отправлена");
+  return (
+    <>
+      <article>
+        <h2>Игроки в сети · {s.players.length}</h2>
+        {s.players.length === 0 && <p>Сейчас никто не играет.</p>}
+        {s.players.map((v: string) => (
+          <Row
+            title={v}
+            key={v}
+            desc={p.ops.includes(v) ? "Оператор" : "Игрок"}
+          >
+            <Btn onClick={() => n(v)}>Выбрать</Btn>
+          </Row>
+        ))}
+      </article>
+      <article>
+        <h2>Управление игроком</h2>
+        <p>
+          Белый список {flag(p.props, "white-list") ? "включён" : "выключен"}.
+          Подключение друзей идёт через Tailscale.
+        </p>
+        <input
+          placeholder="Ник Minecraft"
+          value={name}
+          onChange={(e) => n(e.target.value)}
+          list="known"
+        />
+        <datalist id="known">
+          {p.known.map((k: string) => (
+            <option key={k}>{k}</option>
+          ))}
+        </datalist>
+        <fieldset disabled={locked || !online || !valid} className="actions">
+          <Btn
+            onClick={() =>
+              cmd(p.white.includes(name) ? "whitelist remove" : "whitelist add")
+            }
+          >
+            {p.white.includes(name) ? "Убрать из списка" : "Добавить в список"}
+          </Btn>
+          <Btn
+            onClick={() =>
+              confirm("Изменить права " + name + "?") &&
+              cmd(p.ops.includes(name) ? "deop" : "op")
+            }
+          >
+            {p.ops.includes(name) ? "Снять права" : "Сделать оператором"}
+          </Btn>
+          <Btn onClick={() => cmd("kick")}>Отключить</Btn>
+        </fieldset>
+        <p>
+          Операторы · {p.ops.join(", ") || "нет"}
+          <br />
+          Белый список · {p.white.join(", ") || "пусто"}
+        </p>
+      </article>
+    </>
+  );
+}
+function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
+  const [cfg, c] = useState<V>(p.cfg),
+    [props, b] = useState<V>({ ...p.props }),
+    [accept, eula] = useState(false);
+  const set = (k: string, v: any, game = false) => {
+    dirty.current = true;
+    if (game) b({ ...props, [k]: v });
+    else c({ ...cfg, [k]: v });
+  };
+  const field = (
+    k: string,
+    title: string,
+    game = false,
+    options?: string[],
+    def?: any,
+    desc?: string,
+  ) => {
+    const v = (game ? props : cfg)[k] ?? def;
+    return (
+      <Row key={k} title={title} desc={desc || k}>
+        {options ? (
+          <select
+            aria-label={title}
+            value={v}
+            onChange={(e) => set(k, e.target.value, game)}
+          >
+            {options.map((o, i) => (
+              <option value={o} key={i}>
+                {o || "Автоматически"}
+              </option>
+            ))}
+          </select>
+        ) : typeof def === "boolean" || typeof v === "boolean" ? (
+          <input
+            aria-label={title}
+            type="checkbox"
+            checked={v === true || v === "true"}
+            onChange={(e) =>
+              set(k, game ? String(e.target.checked) : e.target.checked, game)
+            }
+          />
+        ) : (
+          <input
+            aria-label={title}
+            type={["name", "motd"].includes(k) ? "text" : "number"}
+            value={v ?? ""}
+            onChange={(e) =>
+              set(
+                k,
+                game || k === "name" ? e.target.value : e.target.valueAsNumber,
+                game,
+              )
+            }
+          />
+        )}
+      </Row>
+    );
+  };
+  const save = () => {
+    if (
+      props["online-mode"] !== p.props["online-mode"] &&
+      !confirm(
+        "Смена режима проверки аккаунтов изменит UUID игроков. Инвентарь и прогресс могут оказаться недоступны. Продолжить?",
+      )
+    )
+      return;
+    return act(
+      "save",
+      { cfg, props, accept, onlyProfile: page !== 3 },
+      "Параметры сохранены",
+    );
+  };
+  return (
+    <article>
+      <h2>
+        {page === 3
+          ? "Параметры мира"
+          : page === 6
+            ? "Хранение копий"
+            : "Профиль и Java"}
+      </h2>
+      {!idle && <p>Для изменения параметров останови сервер.</p>}
+      <fieldset disabled={!idle || locked}>
+        {page === 3 ? (
+          <>
+            {field(
+              "white-list",
+              "Белый список Minecraft",
+              true,
+              undefined,
+              false,
+              "Друзьям из Tailscale отдельный список не требуется",
+            )}
+            {field(
+              "online-mode",
+              "Проверять аккаунты",
+              true,
+              undefined,
+              true,
+              "В выключенном режиме возможна подмена ника, в том числе ника оператора.",
+            )}
+            {field(
+              "difficulty",
+              "Сложность",
+              true,
+              ["peaceful", "easy", "normal", "hard"],
+              "easy",
+            )}
+            {field(
+              "gamemode",
+              "Режим игры",
+              true,
+              ["survival", "creative", "adventure", "spectator"],
+              "survival",
+            )}
+            {field(
+              "motd",
+              "Описание сервера",
+              true,
+              undefined,
+              "A Minecraft Server",
+            )}
+            {field("max-players", "Количество мест", true, undefined, 20)}
+            {field("server-port", "Игровой TCP-порт", true, undefined, 25565)}
+            {field(
+              "simulation-distance",
+              "Дистанция симуляции",
+              true,
+              undefined,
+              10,
+            )}
+            {field("view-distance", "Дальность обзора", true, undefined, 10)}
+            {field(
+              "spawn-protection",
+              "Защита точки появления",
+              true,
+              undefined,
+              16,
+            )}
+            {[
+              ["pvp", "Урон между игроками"],
+              ["allow-flight", "Разрешить полёт"],
+              ["spawn-monsters", "Появление монстров"],
+              ["spawn-animals", "Появление животных"],
+              ["spawn-npcs", "Появление жителей"],
+            ].map(([k, t]) =>
+              field(k, t, true, undefined, k !== "allow-flight"),
+            )}
+            <p>
+              При сохранении Костёр закрепит Minecraft за 127.0.0.1 и отключит
+              RCON, Query, удалённый JMX и встроенное удалённое управление.
+              Внешние подключения проходят через раздел «Сеть и доступ».
+            </p>
+            {!p.eula && (
+              <label className="actions">
+                <input
+                  type="checkbox"
+                  checked={accept}
+                  onChange={(e) => eula(e.target.checked)}
+                />
+                Принимаю{" "}
+                <a
+                  href="https://aka.ms/MinecraftEULA"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Minecraft EULA
+                </a>{" "}
+                для этой сборки
+              </label>
+            )}
+          </>
+        ) : page === 6 ? (
+          <>
+            {field(
+              "keep",
+              "Сколько копий хранить",
+              false,
+              undefined,
+              3,
+              "От 1 до 30 на сборку. Общий лимит для всех новых копий, включая ручные. Старые ZIP из 1.2 остаются на диске.",
+            )}
+            {field(
+              "interval",
+              "Интервал, мин",
+              false,
+              undefined,
+              60,
+              "От 10 до 1440. Укажи 0 для отключения расписания.",
+            )}
+            {field("onStop", "Копировать после штатной остановки")}
+          </>
+        ) : (
+          <>
+            {field("name", "Название сборки")}
+            {field(
+              "runtime",
+              "Версия Java",
+              false,
+              p.runtime,
+              "auto",
+              "auto ищет runtime рядом с программой, затем системную Java. system использует PATH.",
+            )}
+            {field("entry", "Файл запуска", false, ["", ...p.jars])}
+            {field("xms", "Начальный heap, ГБ")}
+            {field(
+              "xmx",
+              "Максимальный heap, ГБ",
+              false,
+              undefined,
+              9,
+              "Оставь запас для нативной памяти JVM и операционной системы.",
+            )}
+            {field(
+              "restart",
+              "Перезапуск при сбое",
+              false,
+              undefined,
+              false,
+              "Не более двух повторов при последовательных быстрых сбоях.",
+            )}
+            {s.os === "windows" &&
+              field("preventSleep", "Не давать Windows уснуть во время игры")}
+            <p>
+              Java · <code>{p.java || "Не найдена"}</code>
+            </p>
+            <p>
+              Мир · {p.world} ·{" "}
+              {p.exists ? "На диске" : "Будет создан при запуске"}
+            </p>
+          </>
+        )}
+        <div className="actions">
+          <Btn className="primary" onClick={save}>
+            <Save />
+            Сохранить
+          </Btn>
+        </div>
+      </fieldset>
+    </article>
+  );
+}
+function Backups(x: V) {
+  const { p, s, act, locked, idle, online } = x;
+  return (
+    <>
+      <article>
+        <div className="between">
+          <h2>Мир {p.world}</h2>
+          <Btn
+            className="primary"
+            disabled={locked || (!idle && !online) || !p.exists}
+            onClick={() => act("backup", {}, "Копия создана")}
+          >
+            <History />
+            Создать копию
+          </Btn>
+        </div>
+        <p>
+          На диске {bytes(p.copies.reduce((t: number, c: V) => t + c.bytes, 0))}{" "}
+          ·{" "}
+          {s.next ? "Следующая копия " + date(s.next) : "Расписание не активно"}
+        </p>
+        {!p.copies.length && (
+          <p>
+            Нет копий мира. Костёр сохраняет мир и данные игроков, моды и
+            конфигурации в архив не входят.
+          </p>
+        )}
+        {p.copies.map((c: V) => (
+          <Row
+            key={c.name}
+            title={date(c.time) + "  ·  " + bytes(c.bytes)}
+            desc={c.name + (c.old ? " · из Костра 1.2" : "")}
+          >
+            <Btn
+              disabled={locked || !idle}
+              onClick={() =>
+                confirm(
+                  "Заменить мир выбранной копией? Текущий мир будет сохранён перед заменой. При превышении лимита самая старая копия 2.0 удалится.",
+                ) && act("restore", { name: c.name }, "Мир восстановлен")
+              }
+            >
+              Восстановить
+            </Btn>
+          </Row>
+        ))}
+      </article>
+      <SettingsPanel {...x} />
+    </>
+  );
+}
+function Connection({ s, act, locked, dirty, toast }: V) {
+  const [delays, measure] = useState<V>({});
+  const ping = async (ip: string) => {
+    const show = (v: string) => measure((d) => ({ ...d, [ip]: v }));
+    try {
+      show("Проверяю…");
+      const r = await api("ping", { ip });
+      show(r.ok || "Повторить");
+      if (r.error) toast(r.error);
+    } catch (e: any) {
+      show("Повторить");
+      toast(e.message);
+    }
+  };
+  const [n, set] = useState<V>(s.net),
+    [status, info] = useState<V>({});
+  const edit = (k: string, v: any) => {
+    dirty.current = true;
+    set({ ...n, [k]: v });
+  };
+  const save = (rotate = false) => {
+    if (
+      rotate &&
+      !confirm("Старый ключ ПК перестанет работать. Выпустить новый?")
+    )
+      return;
+    act("network", { net: n, rotate }, "Сеть сохранена. Проверяю подключения.");
+  };
+  const inspect = async () => {
+    try {
+      let r = await api("tails");
+      if (r.error) throw Error(r.error);
+      info(r.ok);
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+  return (
+    <>
+      <article>
+        <h2>Игровой доступ</h2>
+        <p>
+          Предоставь другу доступ к серверу через Share в Tailscale. Вводить
+          IP друга и ник здесь не нужно. Подключаться смогут все устройства,
+          которым политика Tailscale разрешает доступ к игровому порту.
+        </p>
+        <fieldset disabled={locked || s.remote}>
+          <Row
+            title="Играть через Tailscale"
+            desc={
+              s.dev?.tail?.map((t: V) => t.ip).join(", ") ||
+              "Интерфейс не обнаружен. Локальная сеть продолжит работать."
+            }
+          >
+            <input
+              type="checkbox"
+              checked={n.tail}
+              onChange={(e) => edit("tail", e.target.checked)}
+            />
+          </Row>
+          <Row
+            title="Играть с основного ПК по LAN"
+            desc="Подключения с указанного ниже адреса в домашней сети"
+          >
+            <input
+              type="checkbox"
+              checked={n.game}
+              onChange={(e) => edit("game", e.target.checked)}
+            />
+          </Row>
+          <Row
+            title="Управлять с основного ПК"
+            desc="Зашифрованное соединение по домашней сети, TCP 38443"
+          >
+            <input
+              type="checkbox"
+              checked={n.manage}
+              onChange={(e) => edit("manage", e.target.checked)}
+            />
+          </Row>
+          <Row title="Домашний адрес сервера">
+            <select
+              value={n.host}
+              onChange={(e) => edit("host", e.target.value)}
+            >
+              <option value="">Выбери LAN</option>
+              {s.dev?.lan?.map((d: V) => (
+                <option key={d.ip} value={d.ip}>
+                  {d.ip} · {d.name}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row title="Адрес твоего основного ПК">
+            <input
+              placeholder="192.168.1.20"
+              value={n.pc}
+              onChange={(e) => edit("pc", e.target.value.trim())}
+            />
+          </Row>
+          {!s.remote && (
+            <div className="actions">
+              <Btn className="primary" onClick={() => save()}>
+                Сохранить сеть
+              </Btn>
+              {n.manage && (
+                <Btn onClick={() => save(true)}>Перевыпустить ключ</Btn>
+              )}
+            </div>
+          )}
+        </fieldset>
+        <p>
+          {s.admin
+            ? "Управление · " + s.admin
+            : s.net.manage
+              ? "Проверь выбранный адрес LAN и доступность порта управления."
+              : "Удалённое управление выключено."}
+        </p>
+        {s.remote ? (
+          <div className="actions">
+            Настройки сети меняются на сервере.
+            <Btn
+              onClick={() =>
+                confirm("Забыть привязку этого ПК?") && act("forget")
+              }
+            >
+              Забыть ключ
+            </Btn>
+          </div>
+        ) : (
+          s.net.manage && (
+            <p>
+              Перенеси на свой ПК файл <code>{s.path}/data/v2/Koster2.key</code>{" "}
+              и выбери его в Campfire-PC.exe. Не передавай этот файл друзьям.
+            </p>
+          )
+        )}
+      </article>
+      <article>
+        <h2>Диагностика</h2>
+        <Row
+          title="Активные игровые адреса"
+          desc={s.listeners.join(" · ") || "Нет активных адресов"}
+        />
+        <p>
+          Костёр не меняет Windows Firewall. Старое правило для конкретного IP
+          друга может ограничить доступ новых устройств.
+        </p>
+        <Btn onClick={inspect}>
+          <Network />
+          Проверить Tailscale
+        </Btn>
+        {status.state && <p>Состояние службы · {status.state}</p>}
+        {status.peers?.map((v: V) => (
+          <Row
+            key={v.ip}
+            title={v.name || v.ip}
+            desc={v.ip + " · " + v.route + " · Получено " + v.rx + " Б"}
+          >
+            {v.online ? (
+              <Btn
+                disabled={delays[v.ip] === "Проверяю…"}
+                onClick={() => ping(v.ip)}
+              >
+                {delays[v.ip] || "Проверить пинг"}
+              </Btn>
+            ) : (
+              "Не в сети"
+            )}
+          </Row>
+        ))}
+      </article>
+    </>
+  );
+}
+function Mods({ p, idle, online, act, locked, dirty }: V) {
+  const pl = p.plugins,
+    [sc, set] = useState(pl.sc),
+    [q, query] = useState(""),
+    [rules, change] = useState<V[]>(pl.ic || []);
+  const command = (cmd: string) =>
+    act("cmd", { cmd }, "Ответ появится в консоли");
+  return (
+    <>
+      {sc ? (
+        <article>
+          <h2>Монстры · ServerCore</h2>
+          <p>
+            Сохраняется в config/servercore/config.yml. Параметры применятся при
+            следующем запуске. Перед записью создаётся копия файла.
+          </p>
+          <fieldset disabled={locked || !idle}>
+            <Row
+              title="Лимит монстров"
+              desc="Верхняя граница естественного появления около игрока. Повышение не гарантирует больше встреч."
+            >
+              <input
+                type="number"
+                aria-label="Лимит монстров"
+                value={sc.cap}
+                onChange={(e) => {
+                  dirty.current = true;
+                  set({ ...sc, cap: e.target.valueAsNumber });
+                }}
+              />
+            </Row>
+            <Row
+              title="Интервал попыток, тики"
+              desc="1 — каждый тик. Чем выше значение, тем реже игра пробует создавать монстров."
+            >
+              <input
+                type="number"
+                aria-label="Интервал попыток"
+                value={sc.interval}
+                onChange={(e) => {
+                  dirty.current = true;
+                  set({ ...sc, interval: e.target.valueAsNumber });
+                }}
+              />
+            </Row>
+            <Btn
+              className="primary"
+              onClick={() =>
+                act(
+                  "mods",
+                  { type: "sc", ...sc, initial: pl.sc },
+                  "ServerCore сохранён",
+                )
+              }
+            >
+              Сохранить
+            </Btn>
+          </fieldset>
+          {online && (
+            <div className="actions">
+              <Btn onClick={() => command("servercore status")}>
+                Проверить лимит в консоли
+              </Btn>
+            </div>
+          )}
+        </article>
+      ) : (
+        <article>
+          <h2>Монстры</h2>
+          <p>
+            {pl.scFound
+              ? "Формат ServerCore не распознан. Запись отключена."
+              : "ServerCore не установлен. Стандартные настройки доступны в разделе «Мир и сервер»."}
+          </p>
+        </article>
+      )}
+      {pl.icFound && (
+        <article>
+          <h2>Правила спавна · In Control!</h2>
+          <p>
+            Шанс срабатывания отдельного правила за секунду, от 0 до 1.
+            Остальные условия появления сохраняются.
+          </p>
+          <fieldset disabled={!idle || locked}>
+            {rules.map((r: V, i: number) =>
+              typeof r.persecond === "number" ? (
+                <Row
+                  key={i}
+                  title={String(r.mob)}
+                  desc={String(r.conditions?.dimension || "Все измерения")}
+                >
+                  <div className="actions">
+                    <input
+                      aria-label="Шанс"
+                      type="number"
+                      min="0"
+                      max="1"
+                      step="0.01"
+                      value={r.persecond}
+                      onChange={(e) => {
+                        dirty.current = true;
+                        change(
+                          rules.map((v, j) =>
+                            j === i
+                              ? { ...v, persecond: e.target.valueAsNumber }
+                              : v,
+                          ),
+                        );
+                      }}
+                    />
+                    <Btn
+                      onClick={() =>
+                        act(
+                          "mods",
+                          {
+                            type: "ic",
+                            index: i,
+                            chance: r.persecond,
+                            initial: pl.ic,
+                          },
+                          "Правило сохранено",
+                        )
+                      }
+                    >
+                      <Save />
+                      Сохранить
+                    </Btn>
+                  </div>
+                </Row>
+              ) : null,
+            )}
+            {!rules.length && <p>Нет совместимых правил в spawner.json.</p>}
+          </fieldset>
+        </article>
+      )}
+      {(pl.spark || pl.chunky) && (
+        <article>
+          <h2>Инструменты</h2>
+          <fieldset disabled={!online || locked} className="actions">
+            {pl.spark && (
+              <Btn onClick={() => command("spark healthreport")}>
+                Отчёт Spark
+              </Btn>
+            )}
+            {pl.chunky && (
+              <Btn onClick={() => command("chunky progress")}>
+                Прогресс Chunky
+              </Btn>
+            )}
+          </fieldset>
+          <p>
+            Для записи параметров останови сервер. Команды доступны во время
+            игры.
+          </p>
+        </article>
+      )}
+      <article>
+        <h2>Файлы модов · {p.mods.length}</h2>
+        <input
+          placeholder="Поиск по названию"
+          value={q}
+          onChange={(e) => query(e.target.value)}
+        />
+        <div className="list">
+          {p.mods
+            .filter((s: string) => s.toLowerCase().includes(q.toLowerCase()))
+            .map((s: string) => (
+              <div key={s}>{s}</div>
+            ))}
+        </div>
+      </article>
+    </>
+  );
+}
+function Stats({ m, s, toast, act, online, p }: V) {
+  const [period, range] = useState(3600),
+    [field, pick] = useState("rss"),
+    [data, set] = useState<V[]>([]),
+    ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let on = true;
+    async function refresh() {
+      try {
+        const r = await api("history", {
+          id: s.id,
+          since: period ? Math.floor(Date.now() / 1000) - period : s.started,
+        });
+        if (r.error) throw Error(r.error);
+        if (on) set(r.ok);
+      } catch (e: any) {
+        if (on) toast(e.message);
+      }
+    }
+    refresh();
+    let i = setInterval(refresh, 15000);
+    return () => {
+      on = false;
+      clearInterval(i);
+    };
+  }, [period, s.id, s.started]);
+  useEffect(() => {
+    if (!ref.current) return;
+    const chart = charts.init(ref.current);
+    chart.setOption({
+      grid: { left: 55, right: 20, top: 15, bottom: 34 },
+      tooltip: { trigger: "axis", renderMode: "richText" },
+      xAxis: { type: "time", axisLabel: { color: "#b8c2ca" } },
+      yAxis: {
+        type: "value",
+        splitLine: { lineStyle: { color: "#30383f" } },
+        axisLabel: { color: "#b8c2ca" },
+      },
+      series: [
+        {
+          type: "line",
+          symbol: "none",
+          color: "#ffad72",
+          data: data.map((o) => [
+            o.at * 1000,
+            o[field] == null
+              ? null
+              : field === "rss" || field === "free"
+                ? +(o[field] / 1073741824).toFixed(2)
+                : +o[field].toFixed(2),
+          ]),
+        },
+      ],
+    });
+    const resize = () => chart.resize();
+    window.addEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      chart.dispose();
+    };
+  }, [data, field]);
+  return (
+    <>
+      <article>
+        <div className="between">
+          <h2>История нагрузки</h2>
+          <select value={period} onChange={(e) => range(+e.target.value)}>
+            {[
+              [300, "5 минут"],
+              [1800, "30 минут"],
+              [3600, "1 час"],
+              [0, "Игровая сессия"],
+            ].map(([i, v]) => (
+              <option key={i} value={i}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="actions">
+          {[
+            ["rss", "Java, ГБ"],
+            ["free", "Доступно, ГБ"],
+            ["cpu", "CPU, %"],
+            ["mspt", "MSPT"],
+            ["tps", "TPS"],
+          ].map(([k, t]) => (
+            <Btn key={k} aria-pressed={field === k} onClick={() => pick(k)}>
+              {t}
+            </Btn>
+          ))}
+        </div>
+        <div className="graph" ref={ref} />
+        {!data.some((d) => d[field] != null) && (
+          <p>
+            Пока нет замеров. История записывается во время игры каждые 10
+            секунд. Для MSPT и TPS нужен Spark.
+          </p>
+        )}
+      </article>
+      <article>
+        <h2>Память и процессор</h2>
+        {[
+          ["Память Java в RAM", bytes(m.rss)],
+          ["Heap по последнему отчёту Spark", m.heap || "—"],
+          ["Костёр", bytes(m.panel)],
+          ["Доступно системе", bytes(m.free) + " из " + bytes(m.total)],
+          ["Подкачка системы", bytes(m.swap)],
+          ["Загрузка CPU", m.cpu?.toFixed(1) + "%"],
+          ["CPU Java", m.javaCpu != null ? m.javaCpu.toFixed(1) + "%" : "—"],
+          ["Свободно на диске", bytes(m.disk)],
+        ].map(([k, v]) => (
+          <Row key={k} title={k}>
+            {v}
+          </Row>
+        ))}
+        {online && p.plugins.spark && (
+          <Btn
+            onClick={() =>
+              act("cmd", { cmd: "spark healthreport" }, "Проверь консоль")
+            }
+          >
+            Обновить отчёт Spark
+          </Btn>
+        )}
+      </article>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

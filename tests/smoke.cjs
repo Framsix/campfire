@@ -1,0 +1,231 @@
+const fs = require("node:fs"),
+  path = require("node:path"),
+  { spawn } = require("node:child_process"),
+  assert = require("node:assert/strict");
+const pw = require("playwright-core");
+const dir = fs.mkdtempSync(path.resolve(process.env.TEMP_K2, "smoke-"));
+const write = (p, x) => {
+  const f = path.join(dir, p);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, x);
+};
+const read = (p) => fs.readFileSync(path.join(dir, p), "utf8");
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+let b, child, api, url, token;
+async function wait(f) {
+  for (let i = 0; i < 80; i++) {
+    if (await f()) return;
+    await pause(180);
+  }
+  throw Error("timeout " + f.toString().slice(0, 100));
+}
+async function start(client = false) {
+  let exe = path.join(dir, client ? "Campfire-PC.exe" : "Campfire.exe");
+  fs.copyFileSync(process.env.KOSTER_BUILD, exe);
+  child = spawn(exe, ["--headless"], { windowsHide: true, cwd: dir });
+  const link = "data/v2/" + (client ? "pc" : "host") + ".url.txt";
+  await wait(() => {
+    if (child.exitCode !== null)
+      throw Error(
+        "exit " +
+          child.exitCode +
+          " " +
+          (fs.existsSync(path.join(dir, "data/v2/start-error.txt"))
+            ? read("data/v2/start-error.txt")
+            : "no log"),
+      );
+    return fs.existsSync(path.join(dir, link));
+  });
+  url = read(link);
+  token = url.split("#")[1];
+  api = async (op, args = {}) => {
+    let origin = new URL(url).origin;
+    const r = await fetch(origin + "/api", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ op, id: "cte2", ...args }),
+    });
+    let j = await r.json();
+    if (j.error) throw Error(j.error);
+    return j.ok;
+  };
+}
+async function run() {
+  const w = (p, x) => write("servers/cte2/" + p, x);
+  w("server.jar", fs.readFileSync("tests/fixture.jar"));
+  w("world/level.dat", "example data");
+  w("eula.txt", "eula=true");
+  w(
+    "server.properties",
+    "server-ip=127.0.0.1\nonline-mode=false\nserver-port=35868\nwhite-list=true\n",
+  );
+  w("mods/servercore-forge-1.5.2+1.20.1.jar", "");
+  w(
+    "config/servercore/config.yml",
+    "  - category: 'MONSTER'\n    mobcap: 70\n    spawn-interval: 1\n",
+  );
+  write(
+    "data/v2/network.json",
+    JSON.stringify({ tail: false, manage: false, game: false }),
+  );
+  write(
+    "data/cte2.json",
+    JSON.stringify({ xms: 1, xmx: 2, keep: 10, preventSleep: false }),
+  );
+  write("servers/Other/server.properties", "");
+  await start();
+  let state = () => api("state");
+  assert.equal((await state()).pack.cfg.keep, 3);
+  assert.equal(
+    (
+      await fetch(new URL(url).origin + "/api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+    ).status,
+    403,
+  );
+  await api("select", { id: "Other" });
+  await api("select");
+  console.log("Auth & profiles OK");
+  b = await pw.chromium.launch({
+    executablePath: process.env.CHROME,
+    headless: true,
+    args: [
+      "--disable-background-networking",
+      "--disable-sync",
+      "--no-first-run",
+    ],
+  });
+  const page = await b.newPage({ viewport: { width: 1366, height: 840 } });
+  page.setDefaultTimeout(7500);
+  page.on("pageerror", (err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  });
+  await page.goto(url);
+  await page.locator("header").waitFor();
+  const nav = async (i) => {
+    await page.locator("nav button").nth(i).click();
+  };
+  const shot = async (n) => {
+    await page.waitForTimeout(330);
+    await page.screenshot({ path: path.join(process.env.TEMP_K2, n + ".png") });
+  };
+  await shot("home");
+  await nav(3);
+  await page.getByLabel("Белый список Minecraft").uncheck();
+  await page.getByText("Сохранить", { exact: true }).click();
+  await wait(() =>
+    read("servers/cte2/server.properties").includes("white-list=false"),
+  );
+  assert.ok(
+    read("servers/cte2/server.properties").includes("online-mode=false"),
+  );
+  await page.getByText("Параметры сохранены").waitFor();
+  await nav(4);
+  await shot("mods");
+  console.log("SC", (await state()).pack.plugins.sc);
+  await page.getByLabel("Лимит монстров").fill("90");
+  await page.getByText("Сохранить", { exact: true }).click();
+  await wait(() =>
+    read("servers/cte2/config/servercore/config.yml").includes("mobcap: 90"),
+  );
+  await page.getByText("ServerCore сохранён").waitFor();
+  await nav(0);
+  await page.getByText("Запустить", { exact: true }).click();
+  await wait(async () => (await state()).status === "online");
+  await api("cmd", { cmd: "list" });
+  await api("backup");
+  await wait(async () => (await state()).pack.copies.length === 1);
+  assert.ok((await state()).logs.some((l) => l.includes("save-on")));
+  await page.getByText("● Работает").waitFor();
+  await shot("online");
+  console.log("UI, Java and live backup OK");
+  await api("stop");
+  await wait(async () => {
+    let s = await state();
+    return !s.pid && !s.busy && s.pack.copies.length === 2;
+  });
+  for (let i = 1; i < 10; i++) {
+    await nav(i);
+    await pause(140);
+  }
+  await nav(7);
+  await shot("network");
+  const cte = path.join(process.env.TEMP_K2, "cte-config");
+  if (fs.existsSync(cte)) {
+    const isolated = path.join(dir, "servers", "cte-metadata");
+    fs.cpSync(cte, isolated, { recursive: true });
+    await api("select", { id: "cte-metadata" });
+    const sample = (await state()).pack;
+    console.log(
+      "Imported",
+      sample.loader,
+      sample.version,
+      sample.mods.length,
+      sample.plugins.sc,
+      sample.plugins.ic?.length,
+    );
+    assert.ok(sample.loader.startsWith("Forge"));
+    assert.equal(sample.plugins.sc.cap, 70);
+    assert.equal(sample.plugins.ic.length, 2);
+    await api("mods", {
+      id: "cte-metadata",
+      type: "ic",
+      index: 0,
+      chance: 0.02,
+      initial: sample.plugins.ic,
+    });
+    assert.equal((await state()).pack.plugins.ic[0].persecond, 0.02);
+    await api("save", {
+      id: "cte-metadata",
+      cfg: sample.cfg,
+      props: { ...sample.props, "white-list": "false" },
+    });
+    assert.equal((await state()).pack.props["online-mode"], "false");
+    await nav(0);
+    await page.getByText("Обновить", { exact: true }).count();
+    await page.getByRole("button", { name: "Обновить", exact: true }).click();
+    await page.getByText(/Minecraft 1.20.1/).waitFor();
+    await shot("cte");
+    await nav(4);
+    await shot("plugins");
+    await nav(7);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot("mobile");
+  assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
+  await api("quit");
+  await wait(() => child.exitCode !== null);
+  await start(true);
+  await page.goto(url);
+  await page.getByText("Выбрать Koster2.key").waitFor();
+  await api("quit");
+  await wait(() => child.exitCode !== null);
+  console.log("Smoke passed");
+}
+run()
+  .catch(async (e) => {
+    console.error(e.message.replace(/#[a-f0-9]{64}/g, "#..."));
+    process.exitCode = 1;
+    try {
+      if ((await api("state")).pid) {
+        await api("stop");
+        await pause(800);
+      }
+      await api("quit");
+    } catch {}
+  })
+  .finally(async () => {
+    if (b) await b.close();
+    if (child && child.exitCode === null) {
+      await pause(1200);
+      if (child.exitCode === null) child.kill();
+    }
+  });
