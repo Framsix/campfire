@@ -87,6 +87,9 @@ fn dir(client: bool) -> Result<PathBuf> {
 fn asset(client: bool, win: bool) -> (&'static str, &'static str) {
     match (client, win) {
         (true, true) => ("Campfire-PC-Windows-x64.zip", "Campfire-PC.exe"),
+        (_, false) if cfg!(target_os = "macos") => {
+            ("Campfire-Server-macOS-arm64.tar.gz", "campfire")
+        }
         (_, false) => ("Campfire-Server-Linux-x64.tar.gz", "campfire"),
         _ => ("Campfire-Server-Windows-x64.zip", "Campfire.exe"),
     }
@@ -278,9 +281,10 @@ fn base(v: &str) -> String {
 }
 async fn check(app: &Arc<App>, settings: Settings, only: Option<String>) -> Result<()> {
     ensure!(
-        cfg!(target_arch = "x86_64")
-            && cfg!(any(windows, target_os = "linux"))
-            && (!app.client || cfg!(windows)),
+        cfg!(any(
+            all(target_arch = "x86_64", any(windows, target_os = "linux")),
+            all(target_arch = "aarch64", target_os = "macos")
+        )) && (!app.client || cfg!(windows)),
         "Для платформы нет автообновлений"
     );
     let h = http()?;

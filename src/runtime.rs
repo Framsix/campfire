@@ -192,13 +192,13 @@ struct Package {
 }
 
 async fn download(n: u8, out: &Path, progress: &impl Fn(String)) -> Result<()> {
-    ensure!(
-        cfg!(target_arch = "x86_64") && cfg!(any(windows, target_os = "linux")),
-        "Автоустановка доступна на Windows и Linux x64"
-    );
-    let os = std::env::consts::OS;
+    let (os, arch) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        (os @ ("windows" | "linux"), "x86_64") => (os, "x64"),
+        ("macos", "aarch64") => ("mac", "aarch64"),
+        _ => bail!("Автоустановка доступна на Windows и Linux x64, macOS Apple Silicon"),
+    };
     let base = format!(
-        "https://api.adoptium.net/v3/assets/latest/{n}/hotspot?architecture=x64&image_type=jre&os={os}&vendor=eclipse"
+        "https://api.adoptium.net/v3/assets/latest/{n}/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
     );
     let client = reqwest::Client::builder()
         .user_agent(concat!("Campfire/", env!("CARGO_PKG_VERSION")))
@@ -321,7 +321,9 @@ fn extract(archive: &Path, root: &Path, windows: bool) -> Result<PathBuf> {
                     .context("Неверная ссылка")?;
                 ensure!(
                     legal.file_name().is_some_and(|s| s == "legal")
-                        && path.components().count() == 4,
+                        && (path.components().count() == 4
+                            || (path.components().count() == 6
+                                && legal.ends_with("Contents/Home/legal"))),
                     "Ссылка вне legal"
                 );
                 let target = link.strip_prefix("..")?;
@@ -355,7 +357,13 @@ fn extract(archive: &Path, root: &Path, windows: bool) -> Result<PathBuf> {
         dirs.len() == 1 && dirs[0].file_type()?.is_dir(),
         "Неверная структура архива Java"
     );
-    Ok(dirs[0].path())
+    let dir = dirs[0].path();
+    let home = dir.join("Contents/Home");
+    Ok(if home.join("bin/java").is_file() {
+        home
+    } else {
+        dir
+    })
 }
 
 fn probe(f: &Path, n: u8) -> Result<()> {

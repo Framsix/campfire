@@ -1,0 +1,61 @@
+name: macOS Apple Silicon
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/macos.yml
+      - src/**
+      - tests/**
+      - ui/**
+      - Cargo.*
+      - package*.json
+      - index.html
+      - vite.config.*
+      - tsconfig*.json
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build panel
+        run: |
+          test "$(uname -m)" = arm64
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Build and verify native executable
+        run: |
+          rustup update stable --no-self-update
+          rustc +stable -vV | grep 'host: aarch64-apple-darwin'
+          cargo +stable build --release --locked
+          cp target/release/koster target/release/campfire
+          test "$(lipo -archs target/release/campfire)" = arm64
+          codesign --force --sign - target/release/campfire
+          codesign --verify --strict target/release/campfire
+          shasum -a 256 target/release/campfire
+      - name: Rust tests
+        run: cargo +stable test --release --locked -- --test-threads=1
+      - name: Test Java installation and local server lifecycle
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP" tests/Stub.java
+          jar cfe tests/fixture.jar Stub -C "$RUNNER_TEMP" Stub.class
+          export KOSTER_BUILD="$PWD/target/release/campfire" TEMP_K2="$RUNNER_TEMP"
+          export CAMPFIRE_DOWNLOAD_TEST=1 CAMPFIRE_API_TEST=1
+          env -u JAVA_HOME PATH="/usr/bin:/bin" "$(command -v node)" tests/smoke.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: campfire-macos-arm64
+          path: target/release/campfire
+          if-no-files-found: error
+          retention-days: 7

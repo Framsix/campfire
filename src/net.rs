@@ -84,14 +84,15 @@ struct Identity {
 pub fn is_ts(ip: Ipv4Addr) -> bool {
     ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
 }
-pub fn detect() -> Value {
+fn detect(verified: Option<Ipv4Addr>) -> Value {
     let mut lan = vec![];
     let mut tail = vec![];
     for i in if_addrs::get_if_addrs().unwrap_or_default() {
         let IpAddr::V4(ip) = i.ip() else { continue };
         let n = i.name.to_lowercase();
         let item = json!({"name":i.name,"ip":ip});
-        if n.contains("tailscale") && is_ts(ip) {
+        if is_ts(ip) && (n.contains("tailscale") || (n.starts_with("utun") && verified == Some(ip)))
+        {
             tail.push(item)
         } else if ip.is_private()
             && ![
@@ -145,7 +146,7 @@ pub fn load() -> Result<Network> {
 }
 pub fn configure(n: &Network, rotate: bool) -> Result<()> {
     if n.manage || n.game {
-        valid_lan(n, &detect())?
+        valid_lan(n, &detect(None))?
     }
     if n.manage {
         let old: Option<Identity> = read(Path::new(IDENT)).ok();
@@ -227,6 +228,15 @@ async fn serve_admin(a: Arc<App>, n: Network, epoch: u64) -> Result<()> {
 }
 async fn gate(a: Arc<App>, addr: SocketAddr, peer: Option<Ipv4Addr>) -> Result<()> {
     let listen = TcpListener::bind(addr).await?;
+    relay(a, listen, peer, addr.port()).await
+}
+async fn relay(
+    a: Arc<App>,
+    listen: TcpListener,
+    peer: Option<Ipv4Addr>,
+    java_port: u16,
+) -> Result<()> {
+    let addr = listen.local_addr()?;
     a.run.lock().unwrap().listeners.push(addr.to_string());
     let mut links = JoinSet::new();
     loop {
@@ -238,7 +248,7 @@ async fn gate(a: Arc<App>, addr: SocketAddr, peer: Option<Ipv4Addr>) -> Result<(
         if !peer.map_or_else(||is_ts(ip),|p|ip==p)||links.len()>=64{continue}
         a.record(format!("Игровое подключение · {ip}"));
         links.spawn(async move{
-        if let Ok(mut j)=TcpStream::connect((Ipv4Addr::LOCALHOST,addr.port())).await{
+        if let Ok(mut j)=TcpStream::connect((Ipv4Addr::LOCALHOST,java_port)).await{
         let _=j.set_nodelay(true);let _=stream.set_nodelay(true);
         let _=tokio::io::copy_bidirectional(&mut stream,&mut j).await;
         }
@@ -254,7 +264,11 @@ pub async fn supervisor(a: Arc<App>) {
     > = Default::default();
     let mut previous = Value::Null;
     loop {
-        let dev = detect();
+        #[cfg(target_os = "macos")]
+        let verified = mac_tail_ip().await;
+        #[cfg(not(target_os = "macos"))]
+        let verified = None;
+        let dev = detect(verified);
         let (n, port, epoch) = {
             let mut r = a.run.lock().unwrap();
             r.devices = dev.clone();
@@ -330,11 +344,41 @@ pub async fn supervisor(a: Arc<App>) {
     }
 }
 fn tailscale() -> std::process::Command {
+    #[cfg(target_os = "macos")]
+    {
+        let app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+        if Path::new(app).is_file() {
+            let mut cmd = std::process::Command::new(app);
+            cmd.env("TAILSCALE_BE_CLI", "1");
+            return cmd;
+        }
+    }
     if cfg!(windows) {
         std::process::Command::new(r"C:\Program Files\Tailscale\tailscale.exe")
     } else {
         std::process::Command::new("tailscale")
     }
+}
+// utun is shared by many different VPNs. Never bind to one based on the subnet alone.
+#[cfg(target_os = "macos")]
+async fn mac_tail_ip() -> Option<Ipv4Addr> {
+    let candidates = if_addrs::get_if_addrs().ok()?;
+    if !candidates
+        .iter()
+        .any(|i| i.name.starts_with("utun") && matches!(i.ip(), IpAddr::V4(ip) if is_ts(ip)))
+    {
+        return None;
+    }
+    let mut cmd = tokio::process::Command::from(tailscale());
+    cmd.args(["ip", "-4"]).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(2), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
 }
 pub fn ping(ip: &str) -> Result<Value> {
     let dest = ip.parse::<Ipv4Addr>()?;
@@ -407,11 +451,14 @@ mod tests {
             quit: Default::default(),
         });
         let java = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let front = SocketAddr::new(
-            "127.0.0.2".parse().unwrap(),
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = listener.local_addr().unwrap();
+        let relay = tokio::spawn(relay(
+            app.clone(),
+            listener,
+            Some(Ipv4Addr::LOCALHOST),
             java.local_addr().unwrap().port(),
-        );
-        let relay = tokio::spawn(gate(app.clone(), front, Some(Ipv4Addr::LOCALHOST)));
+        ));
         tokio::time::timeout(Duration::from_secs(4), async {
             while app.run.lock().unwrap().listeners.is_empty() {
                 tokio::task::yield_now().await

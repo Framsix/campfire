@@ -128,8 +128,12 @@ fn signed_assets() {
     let m: Manifest = serde_json::from_slice(&raw).unwrap();
     assert_eq!(m.version, VERSION);
     assert_eq!(m.repo, REPO);
-    for (client, win) in [(true, true), (false, true), (false, false)] {
-        let name = asset(client, win).0;
+    for (name, client, win) in [
+        ("Campfire-PC-Windows-x64.zip", true, true),
+        ("Campfire-Server-Windows-x64.zip", false, true),
+        ("Campfire-Server-Linux-x64.tar.gz", false, false),
+        ("Campfire-Server-macOS-arm64.tar.gz", false, false),
+    ] {
         let bytes = fs::read(folder.join(name)).unwrap();
         assert!(checked_binary(&bytes, &m.assets[name], client, win).is_ok());
     }

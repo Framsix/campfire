@@ -592,7 +592,12 @@ function UpdatePanel({ unit, playing, pending, action }: V) {
     <article className="update-panel">
       <div className="between">
         <h2>
-          {title} · {unit.os === "windows" ? "Windows" : "Linux"}
+          {title} ·{" "}
+          {unit.os === "windows"
+            ? "Windows"
+            : unit.os === "macos"
+              ? "macOS · Apple Silicon"
+              : "Linux"}
         </h2>
         <span className={u.ready ? "ok" : "hot"}>
           {unit.version}

@@ -157,8 +157,19 @@ pub fn java(name: &str) -> Result<PathBuf> {
         return Ok(fs::canonicalize(Path::new("runtime").join(java_bin()))?);
     }
     if name == "system" || name == "auto" {
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::var_os("JAVA_HOME") {
+            let f = PathBuf::from(home).join(java_bin());
+            if f.is_absolute() && f.is_file() && f != Path::new("/usr/bin/java") {
+                return Ok(f);
+            }
+        }
         for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
             let f = d.join(if cfg!(windows) { "java.exe" } else { "java" });
+            // This launcher can open a system dialog when no JDK is installed.
+            if cfg!(target_os = "macos") && f == Path::new("/usr/bin/java") {
+                continue;
+            }
             if d.is_absolute() && f.is_file() {
                 return Ok(f);
             }

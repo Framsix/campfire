@@ -2,7 +2,6 @@ const fs = require("node:fs"),
   path = require("node:path"),
   { spawn } = require("node:child_process"),
   assert = require("node:assert/strict");
-const pw = require("playwright-core");
 const dir = fs.mkdtempSync(path.resolve(process.env.TEMP_K2, "smoke-"));
 const write = (p, x) => {
   const f = path.join(dir, p);
@@ -20,7 +19,14 @@ async function wait(f) {
   throw Error("timeout " + f.toString().slice(0, 100));
 }
 async function start(client = false) {
-  let exe = path.join(dir, client ? "Campfire-PC.exe" : "Campfire.exe");
+  let exe = path.join(
+    dir,
+    process.platform === "win32"
+      ? client
+        ? "Campfire-PC.exe"
+        : "Campfire.exe"
+      : "campfire",
+  );
   fs.copyFileSync(process.env.KOSTER_BUILD, exe);
   child = spawn(exe, ["--headless"], { windowsHide: true, cwd: dir });
   const link = "data/v2/" + (client ? "pc" : "host") + ".url.txt";
@@ -106,6 +112,36 @@ async function run() {
   await api("select", { id: "Other" });
   await api("select");
   console.log("Auth & profiles OK");
+  if (process.env.CAMPFIRE_API_TEST === "1") {
+    assert.equal(
+      (await state()).os,
+      process.platform === "darwin" ? "macos" : "linux",
+    );
+    assert.equal((await state()).pack.targetJava, 17);
+    await api("start");
+    for (let i = 0; i < 180; i++) {
+      const current = await state();
+      if (current.error) throw Error(current.error);
+      if (current.status === "online") break;
+      await pause(1000);
+    }
+    const active = await state();
+    assert.equal(active.status, "online");
+    assert.ok(active.pack.java.includes("temurin-17"));
+    assert.deepEqual(active.listeners, []);
+    await api("cmd", { cmd: "list" });
+    await api("stop");
+    await wait(async () => {
+      const s = await state();
+      return !s.pid && !s.busy && s.pack.copies.length === 1;
+    });
+    await api("quit");
+    await wait(() => child.exitCode !== null);
+    assert.equal(child.exitCode, 0);
+    console.log("Temurin auto-install, Java fixture, shutdown and backup OK");
+    return;
+  }
+  const pw = require("playwright-core");
   b = await pw.chromium.launch({
     executablePath: process.env.CHROME,
     headless: true,
