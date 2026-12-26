@@ -27,6 +27,8 @@ import {
   Clock,
   Folder,
   Search,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import * as charts from "echarts/core";
 import { LineChart } from "echarts/charts";
@@ -233,6 +235,7 @@ function App() {
     online,
     idle,
     locked,
+    disconnected: !!err,
     act,
     nav,
     toast,
@@ -321,7 +324,9 @@ function App() {
         </div>
         <button className="profile" onClick={() => nav(8)}>
           <strong>{p?.cfg.name || "Выбрать сборку"}</strong>
-          <small className={online ? "ok" : ""}>● {states[s.status]}</small>
+          <small className={err ? "red" : online ? "ok" : ""}>
+            ● {err ? "Нет связи" : states[s.status]}
+          </small>
           <ChevronRight />
         </button>
         <nav>
@@ -359,7 +364,7 @@ function App() {
           </Btn>
         </div>
       </aside>
-      <main>
+      <main className={page === 0 && p ? "overview" : undefined}>
         <header>
           <Btn className="hamb" onClick={() => toggle(!menu)}>
             <Menu />
@@ -502,9 +507,10 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
 }
 function Home(x: V) {
   const { s, p, m, act, locked, online, idle, nav, toast } = x;
+  const [expanded, expand] = useState(false);
   return (
     <>
-      <section className="banner">
+      <section className={expanded ? "banner compact" : "banner"}>
         <h2>{p.cfg.name}</h2>
         <p>
           {[
@@ -521,6 +527,13 @@ function Home(x: V) {
             .join("  ·  ")}
         </p>
         <div className="actions">
+          <span
+            className="server-state"
+            data-state={x.disconnected ? "offline" : s.status}
+            role="status"
+          >
+            {x.disconnected ? "Нет связи" : states[s.status]}
+          </span>
           {idle ? (
             <Btn
               className="primary"
@@ -593,8 +606,8 @@ function Home(x: V) {
           </button>
         ))}
       </section>
-      <div className="grid">
-        <Console {...x} brief />
+      <div className={expanded ? "grid expanded" : "grid"}>
+        <Console {...x} brief expanded={expanded} expand={expand} />
         <article>
           <h2>Подключение</h2>
           {s.listeners.length ? (
@@ -642,11 +655,22 @@ function Home(x: V) {
     </>
   );
 }
-function Console({ s, act, locked, online, brief, nav }: V) {
+function Console({ s, act, locked, online, brief, expand, expanded }: V) {
   const [cmd, change] = useState(""),
     [q, search] = useState(""),
     [pause, hold] = useState(false);
   const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const output = el.current;
+    if (pause || !output) return;
+    const follow = () => {
+      output.scrollTop = output.scrollHeight;
+    };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(output);
+    return () => observer.disconnect();
+  }, [pause]);
   useEffect(() => {
     if (!pause && el.current) el.current.scrollTop = el.current.scrollHeight;
   }, [s.logs, pause]);
@@ -656,8 +680,20 @@ function Console({ s, act, locked, online, brief, nav }: V) {
         {brief ? (
           <>
             <h2>Консоль</h2>
-            <Btn onClick={() => nav(1)}>
-              Развернуть <ArrowRight />
+            <Btn
+              onClick={() => expand(!expanded)}
+              aria-expanded={expanded}
+              aria-controls="overview-log"
+            >
+              {expanded ? (
+                <>
+                  Свернуть <Minimize2 />
+                </>
+              ) : (
+                <>
+                  Развернуть <Maximize2 />
+                </>
+              )}
             </Btn>
           </>
         ) : (
@@ -674,7 +710,7 @@ function Console({ s, act, locked, online, brief, nav }: V) {
           </>
         )}
       </div>
-      <div className="output" ref={el}>
+      <div className="output" id={brief ? "overview-log" : undefined} ref={el}>
         {!s.logs.length && "Здесь появятся сообщения сервера."}
         {s.logs
           .filter((t: string) => t.toLowerCase().includes(q.toLowerCase()))

@@ -400,6 +400,72 @@ article {
 .banner button:not(.primary) {
   background-color: #1d242e;
 }
+.server-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 20px;
+  background: #10151aed;
+  color: #c1cbd7;
+  font-weight: 600;
+}
+.server-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent);
+}
+.server-state[data-state="online"] {
+  color: #87e4b7;
+}
+.server-state[data-state="starting"] {
+  color: #ffd180;
+}
+.server-state[data-state="stopping"] {
+  color: #ffad70;
+}
+.server-state[data-state="offline"] {
+  color: #ff998b;
+}
+.overview,
+.overview .body {
+  display: flex;
+  flex-direction: column;
+}
+.overview {
+  min-height: 100dvh;
+  padding-bottom: 22px;
+}
+.overview .body,
+.overview .grid {
+  flex: 1 0 auto;
+}
+.overview .body > * {
+  flex-shrink: 0;
+}
+.banner.compact {
+  min-height: 0;
+  padding: 16px 22px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.banner.compact h2 {
+  font-size: 22px;
+  max-width: 100%;
+}
+.banner.compact p {
+  display: none;
+}
+.banner.compact .actions {
+  margin: 0;
+}
 .strip {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -444,7 +510,7 @@ article {
 }
 .brief {
   height: auto;
-  min-height: 360px;
+  min-height: 310px;
 }
 .console button {
   padding: 8px 12px;
@@ -465,7 +531,7 @@ article {
   overflow-wrap: anywhere;
 }
 .brief .output {
-  flex-basis: 190px;
+  flex: 1 1 0px;
 }
 .between > h2 + button {
   color: var(--hot);
@@ -575,10 +641,56 @@ h2 + input {
 article > h2:first-child {
   margin-bottom: 6px;
 }
-@media (max-width: 1100px) {
-  .grid {
-    grid-template-columns: 1fr;
+@media (min-width: 981px) {
+  .overview .grid.expanded {
+    grid-template-columns: minmax(0, 1fr) 288px;
   }
+  .overview .grid.expanded > article {
+    padding: 16px;
+  }
+}
+@media (min-width: 981px) and (max-height: 890px) {
+  .overview {
+    padding-block: 14px;
+  }
+  .overview header {
+    margin-bottom: 14px;
+  }
+  .overview .body {
+    gap: 12px;
+  }
+  .overview .banner:not(.compact) {
+    min-height: 0;
+    padding: 16px 22px;
+  }
+  .overview .banner:not(.compact) .actions {
+    margin-top: 8px;
+  }
+  .overview .strip {
+    padding-block: 2px;
+  }
+  .overview .strip button {
+    padding-block: 7px;
+    gap: 2px;
+  }
+  .overview .grid > article {
+    padding: 16px 18px;
+  }
+  .overview .grid .row {
+    padding-block: 8px;
+  }
+  .overview .grid hr {
+    margin-block: 12px;
+  }
+  .overview .grid p {
+    margin-block: 8px 10px;
+  }
+  .overview .brief {
+    gap: 10px;
+    min-height: 270px;
+  }
+}
+@media (max-width: 1100px) {
   .app {
     grid-template-columns: 222px minmax(0, 1fr);
   }
@@ -587,6 +699,18 @@ article > h2:first-child {
   }
   .strip strong {
     font-size: 18px;
+  }
+}
+@media (max-width: 980px) {
+  .overview .grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+  }
+  .brief {
+    min-height: max(340px, 42dvh);
+  }
+  .expanded .brief {
+    min-height: max(440px, 60dvh);
   }
 }
 @media (max-width: 840px) {
@@ -683,11 +807,8 @@ article > h2:first-child {
   .body {
     gap: 14px;
   }
-  .console {
+  .console:not(.brief) {
     height: calc(100dvh - 110px);
-  }
-  .brief {
-    height: 350px;
   }
   .output {
     font-size: 12px;

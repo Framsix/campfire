@@ -120,6 +120,9 @@ async function run() {
     await page.screenshot({ path: path.join(process.env.TEMP_K2, n + ".png") });
   };
   await shot("home");
+  await page
+    .locator(".banner [role=status]", { hasText: "Остановлен" })
+    .waitFor();
   await nav(8);
   await page.getByText("Как добавить сборку").waitFor();
   await shot("profiles");
@@ -174,6 +177,24 @@ async function run() {
   await wait(async () => (await state()).pack.copies.length === 1);
   assert.ok((await state()).logs.some((l) => l.includes("save-on")));
   await page.getByText("● Работает").waitFor();
+  await page
+    .locator(".banner [role=status]", { hasText: "Работает" })
+    .waitFor();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const output = page.locator(".brief .output");
+  const logSize = () => output.evaluate((el) => el.clientHeight);
+  const before = await logSize();
+  const input = page.getByLabel("Команда");
+  await input.fill("list");
+  await page.getByRole("button", { name: "Развернуть" }).click();
+  assert.ok((await logSize()) > before);
+  assert.equal(await input.inputValue(), "list");
+  assert.ok(await page.locator(".strip").isVisible());
+  assert.equal(await page.locator("h1").innerText(), "Обзор");
+  await page.getByRole("button", { name: "Свернуть" }).click();
+  assert.equal(await logSize(), before);
+  await page.setViewportSize({ width: 1366, height: 840 });
+  assert.ok((await logSize()) < before);
   await shot("online");
   console.log("UI, Java and live backup OK");
   await api("stop");
