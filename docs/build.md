@@ -21,7 +21,7 @@ cargo build --locked --release
 | --- | --- |
 | `target/release/koster.exe` | Для Windows-сервера скопируй как `Campfire.exe` в отдельную папку |
 | Тот же Windows-бинарник | Для клиента назови копию `Campfire-PC.exe` или передай `--client` |
-| `target/release/koster` | Для Linux-сервера скопируй как `campfire` и запусти `./campfire` |
+| `target/release/koster` | Для сервера Linux или macOS скопируй как `campfire` и запусти `./campfire` |
 
 Каталог приложения определяется по расположению бинарника. Параметр `--headless` отключает автоматическое открытие браузера. Привязка клиента выполняется локально на сервере.
 
@@ -66,11 +66,11 @@ node tests/smoke.cjs
 Публичный ключ в `src/release.pub` содержит 32 байта Ed25519. Закрытая часть хранится только у издателя. Сценарий `tools/New-ReleaseKey.ps1` предназначен исключительно для первичной настройки нового проекта. Для следующего релиза **не меняй ключ**. Установленные приложения доверяют встроенному ключу. При его утрате переход на другой ключ потребует ручной установки доверенной версии.
 
 1. Проверь изменения в исходниках и сценариях сборки, обнови версии Cargo, npm, lock-файлы, README и `docs/release-notes.txt`. Собирать и подписывать можно только из доверенной копии. Не запускай непроверенные изменения под учётной записью издателя.
-2. Собери интерфейс, затем исполняемые файлы Windows x64 и Linux x64. Проверь тесты. Для путей разработчика в диагностических строках используй `--remap-path-prefix` в RUSTFLAGS. Более специфичный префикс передавай последним.
-3. На компьютере издателя нужны PowerShell 7, Git for Windows с GNU tar, Node.js, загруженные зависимости Rust и npm. Запусти из корня проекта со свежими бинарниками. Если пути к бинарникам опустить, сценарий запустит сборку из исходников. Для второй платформы в этом случае нужен настроенный Linux musl cross-toolchain.
+2. Собери интерфейс, затем исполняемые файлы Windows x64 и Linux x64. Проверь тесты. Для macOS запусти workflow «macOS Apple Silicon» на том же коммите. Сверь SHA коммита, успешное прохождение тестов и SHA-256 бинарника из лога. Из артефакта campfire-macos-arm64 извлеки файл campfire. Подписывать релиз в CI не нужно. Для путей разработчика в диагностических строках используй `--remap-path-prefix` в RUSTFLAGS. Более специфичный префикс передавай последним.
+3. На компьютере издателя нужны PowerShell 7, Git for Windows с GNU tar, Node.js, загруженные зависимости Rust и npm. Запусти из корня проекта со свежими бинарниками. Если пути для Windows и Linux опустить, сценарий запустит сборку из исходников. Для второй платформы в этом случае нужен настроенный Linux musl cross-toolchain.
 
 ```powershell
-./tools/Release.ps1 -OutputDir ./release-out -Notes docs/release-notes.txt -WindowsBinary ./target/release/koster.exe -LinuxBinary ./target/x86_64-unknown-linux-musl/release/koster
+./tools/Release.ps1 -OutputDir ./release-out -Notes docs/release-notes.txt -WindowsBinary ./target/release/koster.exe -LinuxBinary ./target/x86_64-unknown-linux-musl/release/koster -MacBinary ./target/macos/campfire
 $env:CAMPFIRE_RELEASE = (Resolve-Path ./release-out).Path
 cargo test --locked --release signed_assets -- --ignored
 ```
@@ -78,6 +78,6 @@ cargo test --locked --release signed_assets -- --ignored
 Сценарий проверяет архивы, подписывает точные байты UTF-8 манифеста и создаёт SHA256.txt. Подпись хранится отдельно в 64-байтовом `update.json.sig`. В манифест входят репозиторий, версия, заметки и размер, SHA-256 архива и программы для каждой платформы. Не изменяй JSON после подписания. Ключ в `%LOCALAPPDATA%/CampfireSigning/release-v1.dpapi` защищён DPAPI текущей учётной записи Windows. Файл нельзя публиковать. Отдельная копия зашифрованного файла сама по себе не обеспечивает восстановление после потери профиля Windows.
 
 4. Для проверки замены и отката укажи в `CAMPFIRE_OLD` полный путь к доверенному бинарнику с поддержкой обновлений и меньшей тестовой версией. Выполни `cargo test --locked --release process_handoff -- --ignored --nocapture`. Используются временные каталоги и loopback. Для проверки загрузки с GitHub после публикации используй тест `public_upgrade` с теми же переменными.
-5. Создай черновик GitHub Release с тегом `v<версия>`. Загрузи три архива, SHA256.txt, update.json и update.json.sig. Сверь хеши и опубликуй. Для беты включи Pre-release. В GitHub и в приложение не передавай закрытый ключ или токены.
+5. Создай черновик GitHub Release с тегом `v<версия>`. Загрузи четыре архива, SHA256.txt, update.json и update.json.sig. Сверь хеши и опубликуй. Для беты включи Pre-release. В GitHub и в приложение не передавай закрытый ключ или токены.
 
 При обновлении Linux с переменной окружения `INVOCATION_ID` процесс проверки остаётся родительским процессом сервиса. В обычной графической сессии обновлённая программа работает самостоятельно. Для systemd проверь доступность записи в каталог приложения и перезапуск на своём unit-файле.

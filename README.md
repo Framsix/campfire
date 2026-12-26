@@ -2,27 +2,28 @@
 
 Панель для домашнего сервера **Minecraft Java Edition**. Запускай сборки, отправляй команды, следи за нагрузкой и восстанавливай мир из резервных копий прямо в браузере.
 
-[Скачать 2.0.0-beta.5](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.5) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
+[Скачать 2.0.0-beta.6](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.6) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
 
 ![Обзор сервера в Костре — демонстрационный профиль](docs/overview.png)
 
 ## Что скачать
 
-| Где запускаешь | Файл для x64 |
+| Где запускаешь | Архив |
 | --- | --- |
-| Сервер Minecraft на Windows | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-Server-Windows-x64.zip) |
-| Сервер Minecraft на Linux | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-Server-Linux-x64.tar.gz) |
-| Управление с другого ПК на Windows | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.5/Campfire-PC-Windows-x64.zip) |
+| Сервер Minecraft на Windows x64 | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.6/Campfire-Server-Windows-x64.zip) |
+| Сервер Minecraft на Linux x64 | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.6/Campfire-Server-Linux-x64.tar.gz) |
+| Сервер Minecraft на macOS · Apple Silicon | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.6/Campfire-Server-macOS-arm64.tar.gz) |
+| Управление с другого ПК на Windows x64 | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.6/Campfire-PC-Windows-x64.zip) |
 
 **Для игры Костёр не нужен.** Клиент PC скачивает только администратор, если хочет управлять сервером с другого компьютера.
 
-**Обновление с beta.4** · Один раз замени программы на сервере и ПК вручную. Дальше доступен раздел [«Обновления»](docs/setup.md#updates). Костёр проверяет подпись релиза и скачивает пакет автоматически. Установка по умолчанию требует подтверждения.
+**Уже пользуешься beta.5?** Открой [«Обновления»](docs/setup.md#updates), выбери канал Beta и проверь обновления отдельно для сервера и ПК. Во время игры можно отложить установку до остановки Minecraft. С beta.4 и более ранних версий обновись вручную.
 
 ## Первый запуск
 
 1. Распакуй **Campfire Server** в отдельную папку с правом записи. Заранее ставить Java не нужно.
 2. Положи готовую **серверную** сборку в `servers/survival/` рядом с программой. Например, путь к JAR получится `servers/survival/server.jar`. [Как найти Server Pack на CurseForge и куда распаковать →](docs/setup.md)
-3. Запусти `Campfire.exe` на Windows или `./campfire` на Linux с рабочим столом. Панель откроется в браузере.
+3. Запусти `Campfire.exe` на Windows или `./campfire` на Linux с рабочим столом и [macOS с Apple Silicon](docs/setup.md#mac). Панель откроется в браузере.
 4. Выбери сборку. В «Настройках» проверь память и оставь Java в режиме «Авто». Если версия не определилась, [выбери её вручную](docs/setup.md#java). В разделе «Мир и сервер» ознакомься с [EULA](https://aka.ms/MinecraftEULA), прими её при согласии и нажми **«Сохранить»**.
 5. Проверь «Сеть и доступ» и нажми **«Обзор → Запустить»**. Если нужна Java, Костёр предложит скачать её прямо на сервер. После загрузки подключись с этого же компьютера к `127.0.0.1:25565` или скопируй нужный сетевой адрес из «Обзора».
 

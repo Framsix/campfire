@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDir,
     [Parameter(Mandatory)][string]$Notes,
+    [Parameter(Mandatory)][string]$MacBinary,
     [string]$WindowsBinary,
     [string]$LinuxBinary,
     [string]$GnuTar
@@ -30,7 +31,9 @@ if(!$LinuxBinary){
 }
 $win=(Resolve-Path -LiteralPath $WindowsBinary).Path
 $linux=(Resolve-Path -LiteralPath $LinuxBinary).Path
-foreach($exe in @($win,$linux)){
+$mac=(Resolve-Path -LiteralPath $MacBinary).Path
+if([Convert]::ToHexString([IO.File]::ReadAllBytes($mac),0,8) -ne 'CFFAEDFE0C000001'){throw 'Expected ARM64 Mach-O executable'}
+foreach($exe in @($win,$linux,$mac)){
     $contents=[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
     if(!$contents.Contains($version) -or $contents.Contains($env:USERPROFILE+'\')){throw 'Wrong version or private path in binary'}
 }
@@ -43,10 +46,10 @@ $docs=[IO.File]::ReadAllText((Resolve-Path docs/setup.md)).Replace('../README.md
 [IO.File]::WriteAllText("$stage/SETUP.md",$docs)
 $assets=[ordered]@{}
 $files=@()
-foreach ($item in @(@("Server-Windows-x64","Campfire.exe",$win),@("PC-Windows-x64","Campfire-PC.exe",$win),@("Server-Linux-x64","campfire",$linux))){
+foreach ($item in @(@("Server-Windows-x64","Campfire.exe",$win),@("PC-Windows-x64","Campfire-PC.exe",$win),@("Server-Linux-x64","campfire",$linux),@("Server-macOS-arm64","campfire",$mac))){
 $role=$item[0];$file=$item[1]
 $descr=if ($role -eq 'PC-Windows-x64'){'Клиент администратора. Открой Campfire-PC.exe на своём ПК и выбери файл data/v2/Koster2.key, полученный с сервера. Не передавай этот файл игрокам. Клиент подключается только к Костру 2.0. Для игры он не нужен.'}else{
- $run=if ($role -eq 'Server-Windows-x64'){'Campfire.exe'}else{'./campfire из папки с программой в графической сессии Linux. Если требуется, выполни chmod +x campfire'}
+ $run=if ($role -eq 'Server-Windows-x64'){'Campfire.exe'}elseif ($role -eq 'Server-macOS-arm64'){'./campfire в Терминале из папки программы на Mac с Apple Silicon. При предупреждении macOS см. раздел про первый запуск в SETUP.md'}else{'./campfire из папки с программой в графической сессии Linux. Если требуется, выполни chmod +x campfire'}
  "1. Распакуй программу в отдельную папку с правом записи. Заранее устанавливать Java не нужно.`n2. Скопируй серверную сборку в servers/survival/ рядом с программой. Проверь, что JAR или libraries находятся внутри папки survival.`n3. Запусти $run. Откроется панель в браузере.`n4. Выбери сборку. Оставь Java в режиме «Авто» или укажи нужную версию. Если потребуется, Костёр скачает её при запуске. Проверь память, Java, «Мир и сервер», EULA и «Сеть и доступ». Сохрани параметры игры и нажми «Запустить».`n5. Для локальной игры используй 127.0.0.1:25565 при стандартном порте.`n`nЕсли Tailscale уже установлен, проверь доступ до запуска. Подключение через него по умолчанию включено. Перед обновлением сделай независимую копию мира. Не передавай другим людям файлы из data."
 }
 [IO.File]::WriteAllText("$stage/START.txt","Campfire · Костёр $version`n`n$descr`n`nЛицензия на Костёр в файле LICENSE. Только для некоммерческого использования.`nИнструкции и ответы на вопросы в SETUP.md и на $release`n",[Text.UTF8Encoding]::new($true))
@@ -55,12 +58,13 @@ if($file -eq 'campfire'){
  $asset="$out/Campfire-$role.tar.gz";$tar=$GnuTar
  Push-Location $stage
  try{
- & $tar --owner=0 --group=0 --mode=0755 -cf linux.tar campfire
+ & $tar --owner=0 --group=0 --mode=0755 -cf server.tar campfire
  if($LASTEXITCODE){throw 'tar failed'}
- & $tar --owner=0 --group=0 --mode=0644 -rf linux.tar START.txt SETUP.md THIRD-PARTY.txt LICENSE
+ & $tar --owner=0 --group=0 --mode=0644 -rf server.tar START.txt SETUP.md THIRD-PARTY.txt LICENSE
  if($LASTEXITCODE){throw 'tar append failed'}
- & $tar -tvf linux.tar
- node -e "const fs=require('fs');fs.writeFileSync(process.argv[1],require('zlib').gzipSync(fs.readFileSync('linux.tar'),{level:9}))" $asset
+ & $tar -tvf server.tar
+ node -e "const fs=require('fs');fs.writeFileSync(process.argv[1],require('zlib').gzipSync(fs.readFileSync('server.tar'),{level:9}))" $asset
+ if($LASTEXITCODE){throw 'gzip failed'}
  }finally{Pop-Location}
 }else{
  $asset="$out/Campfire-$role.zip"
