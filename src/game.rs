@@ -193,7 +193,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
         )
     }
     let (_, args) = p.launch()?;
-    let mut c = std::process::Command::new(java(&cfg.runtime)?);
+    let mut c = std::process::Command::new(p.executable()?);
     hidden(&mut c)
         .current_dir(&p.dir)
         .args([format!("-Xms{}G", cfg.xms), format!("-Xmx{}G", cfg.xmx)])

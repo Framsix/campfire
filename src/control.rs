@@ -129,7 +129,17 @@ impl App {
                 ensure!(self.run.lock().unwrap().id == id, "Профиль изменился");
                 let p = Pack::open(id)?;
                 match op {
-                    "start" => start(self.clone(), p)?,
+                    "installJava" => runtime::prepare(&self, &p, num(&v, "major", 8, 25)? as u8)?,
+                    "start" => {
+                        if let Some(n) = p.target_java()
+                            && p.executable().is_err()
+                        {
+                            ensure!(p.eula(), "Прими EULA в разделе «Мир и сервер»");
+                            p.launch()?;
+                            runtime::prepare(&self, &p, n)?;
+                        }
+                        start(self.clone(), p)?
+                    }
                     "stop" | "restart" => {
                         let mut r = self.run.lock().unwrap();
                         ensure!(r.status != "stopping", "Уже останавливается");
@@ -212,7 +222,7 @@ async fn route(api: Api, v: Value) -> Result<Value> {
         let t = net::recall()?;
         return net::remote(&t, &v).await;
     }
-    if matches!(op, "backup" | "restore") {
+    if matches!(op, "backup" | "restore" | "installJava" | "start") {
         let b = app.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         tokio::task::spawn_blocking(move || {

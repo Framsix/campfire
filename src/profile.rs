@@ -131,14 +131,17 @@ pub fn runtime_names() -> Vec<String> {
     if let Ok(ls) = fs::read_dir("runtimes") {
         for p in ls.flatten() {
             let n = p.file_name().to_string_lossy().to_string();
-            if safe(&n) && p.path().join(java_bin()).is_file() {
+            if safe(&n)
+                && inside(Path::new("runtimes"), Path::new(&n).join(java_bin()))
+                    .is_ok_and(|f| f.is_file())
+            {
                 r.push(n)
             }
         }
     }
     r
 }
-fn java_bin() -> &'static str {
+pub fn java_bin() -> &'static str {
     if cfg!(windows) {
         "bin/java.exe"
     } else {
@@ -426,7 +429,7 @@ impl Pack {
             Err(e) => ("Не определён".into(), e.to_string()),
         };
         Ok(
-            json!({"cfg":self.cfg,"props":visible,"jars":jars(&self.dir),"runtime":runtime_names(),"java":java(&self.cfg.runtime).ok(),"loader":loader,"launchError":err,"eula":self.eula(),"mods":list,"world":world.file_name().unwrap_or_default().to_string_lossy(),"exists":world.join("level.dat").is_file(),"mc":vars.get("MINECRAFT_VERSION"),"version":vars.get("MODPACK_VERSION"),"white":users("whitelist.json"),"ops":users("ops.json"),"known":users("usercache.json"),"copies":backup::list(&self.id)?,"plugins":mods::view(self,&list)}),
+            json!({"cfg":self.cfg,"props":visible,"jars":jars(&self.dir),"runtime":runtime_names(),"java":self.executable().ok(),"recommended":self.recommended(),"targetJava":self.target_java(),"loader":loader,"launchError":err,"eula":self.eula(),"mods":list,"world":world.file_name().unwrap_or_default().to_string_lossy(),"exists":world.join("level.dat").is_file(),"mc":vars.get("MINECRAFT_VERSION"),"version":vars.get("MODPACK_VERSION"),"white":users("whitelist.json"),"ops":users("ops.json"),"known":users("usercache.json"),"copies":backup::list(&self.id)?,"plugins":mods::view(self,&list)}),
         )
     }
 }

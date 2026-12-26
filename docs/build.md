@@ -31,6 +31,7 @@ cargo build --locked --release
 - `src/net.rs` — HTTPS для управления, проверка ключа, игровые подключения по LAN и Tailscale.
 - `src/game.rs` — запуск JVM, консоль, мониторинг и SQLite. История во время игры пишется каждые 10 секунд и сохраняется 7 дней.
 - `src/profile.rs` — поиск серверных папок, Java и загрузчиков.
+- `src/runtime.rs` — подбор Java, загрузка Eclipse Temurin, проверка SHA-256 и распаковка.
 - `src/backup.rs` — резервное копирование, проверка ZIP и восстановление.
 - `src/mods.rs` — выборочные настройки ServerCore Forge 1.5.2 и In Control! 9.5.0. На чтение доступны команды Spark и Chunky.
 - `ui/` — React, TypeScript, ECharts и локальные ресурсы.
@@ -50,6 +51,8 @@ node tests/smoke.cjs
 ```
 
 Тест запускает временный Java-процесс на loopback, проверяет смену профиля, whitelist, запись параметров, старт, резервные копии, остановку и клиент привязки. Обычным тестам нужен доступ к локальным сокетам.
+
+Для сетевого теста на Windows без доступной Java 17 задай `$env:CAMPFIRE_DOWNLOAD_TEST = "1"` перед запуском `node tests/smoke.cjs`. Тест скачает и запустит Temurin 17 на временном профиле, затем проверит повторный запуск. Для проверки распаковки Linux задай `CAMPFIRE_TEST_TAR` с путём к проверенному архиву Temurin JRE x64 и запусти `cargo test --locked --release real_linux_archive -- --ignored`.
 
 Отдельный интеграционный тест `forge_copy` пропускается по умолчанию. Он рассчитан на одноразовую копию доверенной сборки с уже принятой EULA и собственным runtime. Не указывай в `KOSTER_FORGE_TEST_ROOT` папку рабочего сервера.
 

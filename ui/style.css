@@ -26,6 +26,24 @@
 * {
   box-sizing: border-box;
 }
+.steps {
+  padding-left: 22px;
+  color: var(--low);
+}
+.steps li {
+  margin: 12px 0;
+}
+.steps li::marker {
+  color: var(--hot);
+  font-weight: 600;
+}
+.steps a {
+  color: var(--hot);
+  text-underline-offset: 3px;
+}
+.steps strong {
+  color: var(--light);
+}
 ::selection {
   background: #ffbb81;
   color: #181313;

@@ -57,6 +57,8 @@ async function start(client = false) {
 async function run() {
   const w = (p, x) => write("servers/cte2/" + p, x);
   w("server.jar", fs.readFileSync("tests/fixture.jar"));
+  const install = process.env.CAMPFIRE_DOWNLOAD_TEST === "1";
+  if (install) w("variables.txt", "MINECRAFT_VERSION=1.20.1\n");
   w("world/level.dat", "example data");
   w("eula.txt", "eula=true");
   w(
@@ -118,6 +120,16 @@ async function run() {
     await page.screenshot({ path: path.join(process.env.TEMP_K2, n + ".png") });
   };
   await shot("home");
+  await nav(8);
+  await page.getByText("Как добавить сборку").waitFor();
+  await shot("profiles");
+  await nav(9);
+  await page.getByLabel("Версия Java").selectOption("temurin-25");
+  await page.getByRole("button", { name: "Установить Java 25" }).waitFor();
+  await shot("java");
+  await page.getByLabel("Версия Java").selectOption("auto");
+  await page.getByText("Сохранить", { exact: true }).click();
+  await page.getByText("Параметры сохранены").waitFor();
   await nav(3);
   await page.getByLabel("Белый список Minecraft").uncheck();
   await page.getByText("Сохранить", { exact: true }).click();
@@ -138,7 +150,24 @@ async function run() {
   );
   await page.getByText("ServerCore сохранён").waitFor();
   await nav(0);
-  await page.getByText("Запустить", { exact: true }).click();
+  if (install) {
+    assert.equal((await state()).pack.targetJava, 17);
+    await page
+      .getByText("Установить Java 17 и запустить", { exact: true })
+      .click();
+    for (let i = 0; i < 180; i++) {
+      const current = await state();
+      if (current.error) throw Error(current.error);
+      if (current.pid) break;
+      if (i % 10 === 0) console.log(current.busy);
+      await pause(1000);
+    }
+    const installed = (await state()).pack;
+    assert.ok(installed.java.includes("temurin-17"));
+    console.log("Temurin auto-install OK");
+  } else {
+    await page.getByText("Запустить", { exact: true }).click();
+  }
   await wait(async () => (await state()).status === "online");
   await api("cmd", { cmd: "list" });
   await api("backup");
@@ -152,6 +181,26 @@ async function run() {
     let s = await state();
     return !s.pid && !s.busy && s.pack.copies.length === 2;
   });
+  if (install) {
+    const java = (await state()).pack.java;
+    const before = fs.statSync(java).mtimeMs;
+    await api("start");
+    await wait(async () => (await state()).status === "online");
+    const restarted = await state();
+    assert.equal(restarted.pack.java, java);
+    assert.equal(fs.statSync(java).mtimeMs, before);
+    assert.equal(
+      restarted.logs.filter((s) => s.includes("Проверка Eclipse Temurin"))
+        .length,
+      1,
+    );
+    await api("stop");
+    await wait(async () => {
+      const s = await state();
+      return !s.pid && !s.busy && s.pack.copies.length === 3;
+    });
+    console.log("Temurin reuse OK");
+  }
   for (let i = 1; i < 10; i++) {
     await nav(i);
     await pause(140);

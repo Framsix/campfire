@@ -274,9 +274,9 @@ function App() {
             {pair && (
               <>
                 <p>
-                  На сервере открой «Сеть и доступ», включи управление и
-                  сохрани настройки. Перенеси файл <b>data/v2/Koster2.key</b> на
-                  этот ПК и выбери его здесь. Друзьям этот ключ не нужен.
+                  На сервере открой «Сеть и доступ», включи управление и сохрани
+                  настройки. Перенеси файл <b>data/v2/Koster2.key</b> на этот ПК
+                  и выбери его здесь. Друзьям этот ключ не нужен.
                 </p>
                 <label className="file">
                   Выбрать Koster2.key
@@ -415,9 +415,7 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
       <article>
         <h2>Серверные сборки</h2>
         <p>
-          Скопируй распакованную сборку в отдельную папку внутри{" "}
-          <code>{s.path}/servers</code> на сервере. Костёр обновит список
-          автоматически. Запускай только доверенные сборки.
+          Папка на сервере · <code>{s.path}/servers</code>
         </p>
         {s.profiles.map((v: string) => (
           <Row
@@ -440,7 +438,7 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
           </Row>
         ))}
         {!s.profiles.length && (
-          <p>Пока нет сборок. Пример папки — servers/survival.</p>
+          <p>Пока нет сборок. Добавь первую по инструкции ниже.</p>
         )}
         <div className="actions">
           <Btn onClick={refresh}>
@@ -454,15 +452,49 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
         </div>
       </article>
       <article>
-        <h2>Подготовка к первому запуску</h2>
+        <h2>Как добавить сборку</h2>
+        <ol className="steps">
+          <li>
+            На{" "}
+            <a
+              href="https://www.curseforge.com/minecraft/search?class=modpacks"
+              target="_blank"
+              rel="noreferrer"
+            >
+              CurseForge
+            </a>{" "}
+            открой Files → нужную версию → Additional Files. Скачай{" "}
+            <strong>Server Pack</strong>. Если его нет, проверь инструкцию
+            автора. Для игры без модов подойдёт{" "}
+            <a
+              href="https://www.minecraft.net/download/server"
+              target="_blank"
+              rel="noreferrer"
+            >
+              сервер Minecraft
+            </a>
+            .
+          </li>
+          <li>
+            На компьютере с Campfire Server распакуй файлы в{" "}
+            <code>servers/survival/</code>. Имя папки можно заменить. Проверь,
+            что внутри сразу лежит <code>server.jar</code> или папка{" "}
+            <code>libraries</code> установленного Forge или NeoForge.
+          </li>
+          <li>
+            Нажми «Проверить папки» и выбери сборку. В «Настройках» проверь
+            память и Java. В режиме «Авто» Костёр скачает недостающую Java при
+            первом запуске, если распознает версию игры.
+          </li>
+          <li>
+            В разделе «Мир и сервер» прочитай EULA, прими её при согласии и
+            сохрани параметры. Проверь «Сеть и доступ», затем нажми «Запустить»
+            в «Обзоре».
+          </li>
+        </ol>
         <p>
-          Поддерживаются установленные Forge, NeoForge, Fabric, Quilt и
-          серверные JAR. Скрипты из сборок автоматически не запускаются.
-        </p>
-        <p>
-          Установи подходящую для сборки Java или помести её в папку runtime.
-          Другие версии можно положить в runtimes/имя/bin и выбрать в настройках
-          профиля.
+          В архиве только установщик или скрипт запуска? Сначала подготовь
+          сервер по инструкции автора. Костёр не запускает BAT и SH.
         </p>
       </article>
     </>
@@ -496,7 +528,9 @@ function Home(x: V) {
               onClick={() => act("start")}
             >
               <Play />
-              Запустить
+              {!p.java && p.targetJava
+                ? `Установить Java ${p.targetJava} и запустить`
+                : "Запустить"}
             </Btn>
           ) : (
             <>
@@ -528,7 +562,12 @@ function Home(x: V) {
           {p.launchError ||
             (!p.eula
               ? "Перед запуском прими EULA в разделе «Мир и сервер»."
-              : "Не найдена Java. Выбери runtime в настройках.")}
+              : p.targetJava
+                ? `Костёр скачает Temurin ${p.targetJava} на сервер и проверит SHA-256. Системная Java останется без изменений.`
+                : "Java не найдена. Выбери версию в «Настройках» и сохрани профиль.")}
+          {!p.java && !p.targetJava && (
+            <Btn onClick={() => nav(9)}>Выбрать Java</Btn>
+          )}
         </div>
       )}
       <section className="strip">
@@ -748,6 +787,74 @@ function Players({ s, p, act, locked, online }: V) {
     </>
   );
 }
+function JavaPicker({ p, cfg, set, act }: V) {
+  const majors = [8, 17, 21, 25];
+  const manual = majors.find((n) => cfg.runtime === "temurin-" + n);
+  const major = cfg.runtime === "auto" ? p.recommended : manual;
+  const available =
+    major &&
+    (p.runtime.includes("temurin-" + major) ||
+      (p.cfg.runtime === cfg.runtime && p.java));
+  const other = p.runtime.filter(
+    (s: string) =>
+      !["auto", "system", ...majors.map((n) => "temurin-" + n)].includes(s),
+  );
+  return (
+    <>
+      <Row
+        title="Версия Java"
+        desc={
+          p.recommended
+            ? `Для этой сборки рекомендуется Java ${p.recommended}.`
+            : "Версия игры не определена. Авто использует runtime или системную Java. Если знаешь требования сборки, выбери версию вручную."
+        }
+      >
+        <select
+          aria-label="Версия Java"
+          value={cfg.runtime}
+          onChange={(e) => set("runtime", e.target.value)}
+        >
+          <option value="auto">
+            Авто{p.recommended ? " · Java " + p.recommended : ""}
+          </option>
+          {majors.map((n) => (
+            <option key={n} value={"temurin-" + n}>
+              Temurin {n}
+              {p.runtime.includes("temurin-" + n) ? " · установлена" : ""}
+            </option>
+          ))}
+          <option value="system">Системная (PATH)</option>
+          {other.map((s: string) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </Row>
+      {major && !available && (
+        <Row
+          title={`Eclipse Temurin ${major}`}
+          desc="Скачивается на сервер при запуске. Можно установить заранее. Системные настройки не меняются."
+        >
+          <Btn
+            onClick={() =>
+              act("installJava", { major }, `Java ${major} готова`)
+            }
+          >
+            Установить Java {major}
+          </Btn>
+        </Row>
+      )}
+      {cfg.runtime !== p.cfg.runtime ? (
+        <p>Сохрани настройки, чтобы применить выбор Java к этой сборке.</p>
+      ) : (
+        p.java && (
+          <p>
+            Java · <code>{p.java}</code>
+          </p>
+        )
+      )}
+    </>
+  );
+}
 function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
   const [cfg, c] = useState<V>(p.cfg),
     [props, b] = useState<V>({ ...p.props }),
@@ -943,14 +1050,7 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
         ) : (
           <>
             {field("name", "Название сборки")}
-            {field(
-              "runtime",
-              "Версия Java",
-              false,
-              p.runtime,
-              "auto",
-              "auto ищет runtime рядом с программой, затем системную Java. system использует PATH.",
-            )}
+            <JavaPicker {...{ p, cfg, set, act }} />
             {field("entry", "Файл запуска", false, ["", ...p.jars])}
             {field("xms", "Начальный heap, ГБ")}
             {field(
@@ -971,9 +1071,6 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
             )}
             {s.os === "windows" &&
               field("preventSleep", "Не давать Windows уснуть во время игры")}
-            <p>
-              Java · <code>{p.java || "Не найдена"}</code>
-            </p>
             <p>
               Мир · {p.world} ·{" "}
               {p.exists ? "На диске" : "Будет создан при запуске"}
@@ -1082,8 +1179,8 @@ function Connection({ s, act, locked, dirty, toast }: V) {
       <article>
         <h2>Игровой доступ</h2>
         <p>
-          Предоставь другу доступ к серверу через Share в Tailscale. Вводить
-          IP друга и ник здесь не нужно. Подключаться смогут все устройства,
+          Предоставь другу доступ к серверу через Share в Tailscale. Вводить IP
+          друга и ник здесь не нужно. Подключаться смогут все устройства,
           которым политика Tailscale разрешает доступ к игровому порту.
         </p>
         <fieldset disabled={locked || s.remote}>

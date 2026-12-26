@@ -7,6 +7,7 @@ mod game;
 mod mods;
 mod net;
 mod profile;
+mod runtime;
 include!("control.rs");
 #[cfg(test)]
 mod tests;
