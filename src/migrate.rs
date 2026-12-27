@@ -95,7 +95,7 @@ fn size(root: &Path) -> Result<u64> {
     }
     Ok(total)
 }
-fn create(old: &Pack, candidate: &str, name: &str) -> Result<()> {
+fn create(a: &App, old: &Pack, candidate: &str, name: &str) -> Result<()> {
     let new = Pack::open(candidate)?;
     check_pack(old, &new)?;
     ensure!(
@@ -164,7 +164,7 @@ fn create(old: &Pack, candidate: &str, name: &str) -> Result<()> {
         fs2::available_space(stage.path())? > 1024 * 1024 * 1024,
         "Оставь 1 ГБ свободного места"
     );
-    backup::create(old, "before")?;
+    backup::create(old, "before", |message| a.record(message))?;
     ensure!(!dest.try_exists()?, "Папка уже занята");
     fs::rename(stage.path(), &dest).context("Не удалось создать профиль")?;
     store(&cfg, &staged.cfg)?;
@@ -204,7 +204,7 @@ pub fn run(a: &App, p: &Pack, v: &Value) -> Result<()> {
                 "В старой сборке нет мира"
             );
         } else {
-            create(p, txt(v, "candidate"), &name)?
+            create(a, p, txt(v, "candidate"), &name)?
         }
         select(a, &name)
     })();

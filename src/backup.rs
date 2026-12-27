@@ -185,20 +185,40 @@ fn unpack(path: &Path, dest: Option<&Path>, root: &Path, simple: bool) -> Result
     }
     Ok(())
 }
-pub fn create(pack: &Pack, kind: &str) -> Result<String> {
-    let w = pack.world()?;
-    ensure!(w.join("level.dat").is_file(), "Нет мира с level.dat");
-    let d = folder(&pack.id)?;
-    let tmp = tempfile::NamedTempFile::new_in(&d)?;
+// Retry only a missing entry during the world scan. A failed ZIP must be
+// dropped before the next scan. Publishing and retention always run once.
+fn scan_with_retry<T>(
+    mut scan: impl FnMut() -> Result<T>,
+    retry: impl FnOnce(&anyhow::Error),
+) -> Result<T> {
+    match scan() {
+        Err(e)
+            if e.chain().any(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+            }) =>
+        {
+            retry(&e);
+            scan().context("Повторная попытка не удалась")
+        }
+        result => result,
+    }
+}
+
+fn write_world(w: &Path, tmp: tempfile::NamedTempFile) -> Result<tempfile::NamedTempFile> {
     let mut zip = ZipWriter::new(tmp);
-    for item in walkdir::WalkDir::new(&w).follow_links(false) {
-        let item = item?;
+    for item in walkdir::WalkDir::new(w).follow_links(false) {
+        let item = item.map_err(|e| {
+            let path = e.path().unwrap_or(w).display().to_string();
+            anyhow::Error::new(std::io::Error::from(e)).context(format!("Обход {path}"))
+        })?;
         let p = item.path();
-        plain(p)?;
+        plain(p).with_context(|| format!("Проверка {}", p.display()))?;
         if !item.file_type().is_file() {
             continue;
         }
-        let rel = p.strip_prefix(&w)?;
+        let rel = p.strip_prefix(w)?;
         if rel == Path::new("session.lock") {
             continue;
         }
@@ -210,17 +230,48 @@ pub fn create(pack: &Pack, kind: &str) -> Result<String> {
             !name.contains('\\'),
             "Обратная косая черта в имени файла: {name:?}"
         );
+        let mut source = fs::File::open(p).with_context(|| format!("Открытие {}", p.display()))?;
         zip.start_file(
             format!("world/{name}"),
             SimpleFileOptions::default().large_file(true),
-        )?;
-        std::io::copy(&mut fs::File::open(p)?, &mut zip)?;
+        )
+        .with_context(|| format!("Запись в ZIP файла {}", p.display()))?;
+        std::io::copy(&mut source, &mut zip)
+            .with_context(|| format!("Копирование {}", p.display()))?;
     }
-    let tmp = zip.finish()?;
-    tmp.as_file().sync_all()?;
-    unpack(tmp.path(), None, Path::new("world"), false)?;
+    zip.finish().context("Завершение ZIP")
+}
+
+pub fn create(pack: &Pack, kind: &str, log: impl Fn(String)) -> Result<String> {
+    let w = pack
+        .world()
+        .with_context(|| format!("Папка мира в {}", pack.dir.display()))?;
+    let level = w.join("level.dat");
+    ensure!(level.is_file(), "Нет файла мира {}", level.display());
+    let d = folder(&pack.id).with_context(|| format!("Каталог backups/{}", pack.id))?;
+    let tmp = scan_with_retry(
+        || {
+            let tmp = tempfile::NamedTempFile::new_in(&d)
+                .with_context(|| format!("Временный ZIP в {}", d.display()))?;
+            plain(&w).with_context(|| format!("Проверка {}", w.display()))?;
+            write_world(&w, tmp)
+        },
+        |e| {
+            log(format!(
+                "Копии · {e:#}. Через 2 с повторю копирование с начала."
+            ));
+            std::thread::sleep(Duration::from_secs(2));
+        },
+    )?;
+    tmp.as_file()
+        .sync_all()
+        .with_context(|| format!("Сохранение {}", tmp.path().display()))?;
+    unpack(tmp.path(), None, Path::new("world"), false)
+        .with_context(|| format!("Проверка ZIP {}", tmp.path().display()))?;
     let name = format!("k2-{}-{kind}.zip", chrono::Utc::now().timestamp_millis());
-    tmp.persist_noclobber(d.join(&name))?;
+    let dest = d.join(&name);
+    tmp.persist_noclobber(&dest)
+        .with_context(|| format!("Публикация {}", dest.display()))?;
     prune(pack, &name).context("ZIP создан, старые копии не удалось очистить")?;
     Ok(name)
 }
@@ -259,11 +310,14 @@ fn prune(pack: &Pack, created: &str) -> Result<()> {
         }
     }
     for item in remove.iter().rev() {
-        fs::remove_file(item.path(pack)?)?;
+        let path = item
+            .path(pack)
+            .with_context(|| format!("Проверка {}", item.name))?;
+        fs::remove_file(&path).with_context(|| format!("Удаление {}", path.display()))?;
     }
     Ok(())
 }
-pub fn restore(p: &Pack, name: &str) -> Result<String> {
+pub fn restore(p: &Pack, name: &str, log: impl Fn(String)) -> Result<String> {
     let entry = all(p)?
         .into_iter()
         .find(|c| c.name == name)
@@ -306,7 +360,7 @@ pub fn restore(p: &Pack, name: &str) -> Result<String> {
     let old = stage.path().join("old");
     let existed = w.exists();
     if existed {
-        create(p, "before")?;
+        create(p, "before", log)?;
         fs::rename(&w, &old)?
     }
     if let Err(e) = fs::rename(&new, &w) {
@@ -317,4 +371,51 @@ pub fn restore(p: &Pack, name: &str) -> Result<String> {
         return Err(e.into());
     }
     Ok(format!("Восстановлен {name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_path_rebuilds_once_from_scratch() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let world = tmp.path().join("world");
+        let mut attempts = 0;
+        let mut warning = String::new();
+        let zip = scan_with_retry(
+            || {
+                attempts += 1;
+                if attempts == 2 {
+                    assert_eq!(fs::read_dir(tmp.path())?.count(), 0);
+                    fs::create_dir(&world)?;
+                    fs::write(world.join("level.dat"), b"new")?;
+                }
+                write_world(&world, tempfile::NamedTempFile::new_in(tmp.path())?)
+            },
+            |e| warning = format!("{e:#}"),
+        )?;
+        assert_eq!(attempts, 2);
+        assert!(warning.contains(&world.display().to_string()));
+        unpack(zip.path(), None, Path::new("world"), false)?;
+        Ok(())
+    }
+
+    #[test]
+    fn persistent_missing_file_and_permission_errors_are_bounded() {
+        use std::io::ErrorKind;
+        for (kind, expected) in [(ErrorKind::NotFound, 2), (ErrorKind::PermissionDenied, 1)] {
+            let mut attempts = 0;
+            let error = scan_with_retry(
+                || {
+                    attempts += 1;
+                    Err::<(), _>(std::io::Error::from(kind)).context("world/region/test.mca")
+                },
+                |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(attempts, expected);
+            assert!(format!("{error:#}").contains("world/region/test.mca"));
+        }
+    }
 }

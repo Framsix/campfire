@@ -88,7 +88,7 @@ fn simple_restore_and_combined_retention() -> Result<()> {
     let other = "other_2025-01-01_10-00-00.zip";
     make(other, "other/level.dat")?;
     make(newest, "world/../level.dat")?;
-    assert!(backup::restore(&p, newest).is_err());
+    assert!(backup::restore(&p, newest, |_| {}).is_err());
     assert_eq!(fs::read(w.join("level.dat"))?, b"before");
     for n in 1..=3 {
         make(
@@ -97,7 +97,7 @@ fn simple_restore_and_combined_retention() -> Result<()> {
         )?;
     }
     assert_eq!(backup::all(&p)?.len(), 3);
-    backup::restore(&p, newest)?;
+    backup::restore(&p, newest, |_| {})?;
     let previous = fs::read_dir(&p.dir)?
         .flatten()
         .find(|f| {
@@ -114,11 +114,11 @@ fn simple_restore_and_combined_retention() -> Result<()> {
     assert_eq!(backup::list(&p.id)?.len(), 0);
     #[cfg(unix)]
     assert_eq!(fs::read(w.join("data/mod:block.dat"))?, b"mod data");
-    backup::create(&p, "manual")?;
+    backup::create(&p, "manual", |_| {})?;
     assert_eq!(backup::all(&p)?.len(), 4);
     p.cfg.include_simple = true;
     std::thread::sleep(Duration::from_millis(10));
-    backup::create(&p, "manual")?;
+    backup::create(&p, "manual", |_| {})?;
     assert_eq!(backup::all(&p)?.len(), 3);
     assert!(dir.join(newest).is_file() && dir.join(other).is_file());
     fs::write(&config, "backupType = \"MODIFIED_SINCE_FULL\"")?;
@@ -144,15 +144,15 @@ fn snapshots() {
     let dir = Path::new("backups").join(&id);
     for n in 1..=4 {
         fs::write(w.join("level.dat"), [n]).unwrap();
-        backup::create(&p, "manual").unwrap();
+        backup::create(&p, "manual", |_| {}).unwrap();
         std::thread::sleep(Duration::from_millis(6))
     }
     let l = backup::list(&id).unwrap();
     assert_eq!(l.len(), 3);
     fs::write(dir.join("manual-20250101-010101-111.zip"), "bad zip").unwrap();
-    assert!(backup::restore(&p, "manual-20250101-010101-111.zip").is_err());
+    assert!(backup::restore(&p, "manual-20250101-010101-111.zip", |_| {}).is_err());
     assert_eq!(fs::read(w.join("level.dat")).unwrap(), [4]);
-    backup::restore(&p, &l[2].name).unwrap();
+    backup::restore(&p, &l[2].name, |_| {}).unwrap();
     assert_eq!(fs::read(w.join("level.dat")).unwrap(), [2]);
     assert_eq!(backup::list(&id).unwrap().len(), 4);
     fs::remove_dir_all(dir).unwrap();

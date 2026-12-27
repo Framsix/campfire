@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::process::{ChildStdin, Stdio};
 use sysinfo::{Pid, ProcessesToUpdate, System};
+const BACKUP_FAILURE: &str = "Ошибка резервного копирования";
 #[derive(Default)]
 pub struct Run {
     pub updates: update::Updates,
@@ -34,6 +35,12 @@ pub struct Run {
     pub crashes: u8,
 }
 impl Run {
+    fn backup_succeeded(&mut self) {
+        if self.error.starts_with(BACKUP_FAILURE) {
+            self.error.clear();
+        }
+    }
+
     pub fn idle(&self) -> Result<()> {
         ensure!(!self.updates.switching(), "Идёт перезапуск панели");
         ensure!(
@@ -330,7 +337,7 @@ pub fn start(a: Arc<App>, p: Pack) -> Result<()> {
         {
             if let Err(e) = job(&a, &p, "stop", None) {
                 a.run.lock().unwrap().updates.failed_stop = true;
-                a.warn(e.to_string());
+                a.warn(format!("{e:#}"));
                 return;
             }
         }
@@ -362,7 +369,7 @@ pub fn job(a: &Arc<App>, p: &Pack, kind: &str, restore: Option<&str>) -> Result<
     }
     let result = (|| -> Result<String> {
         if let Some(f) = restore {
-            return backup::restore(p, f);
+            return backup::restore(p, f, |message| a.record(message));
         }
         if live {
             {
@@ -379,7 +386,7 @@ pub fn job(a: &Arc<App>, p: &Pack, kind: &str, restore: Option<&str>) -> Result<
                 std::thread::sleep(Duration::from_millis(150))
             }
         }
-        backup::create(p, kind)
+        backup::create(p, kind, |message| a.record(message))
     })();
     let mut r = a.run.lock().unwrap();
     r.busy.clear();
@@ -391,7 +398,14 @@ pub fn job(a: &Arc<App>, p: &Pack, kind: &str, restore: Option<&str>) -> Result<
     if live {
         r.send("save-on").context("Проверь save-on в консоли")?;
     }
-    r.push(&format!("Копии · {}", result?));
+    let name = if restore.is_some() {
+        result?
+    } else {
+        let name = result.context(BACKUP_FAILURE)?;
+        r.backup_succeeded();
+        name
+    };
+    r.push(&format!("Копии · {name}"));
     Ok(())
 }
 pub fn monitor(a: Arc<App>) {
@@ -455,12 +469,22 @@ pub fn monitor(a: Arc<App>) {
                 && let Ok(p) = Pack::open(&id)
                 && let Err(e) = job(&a, &p, "auto", None)
             {
-                a.warn(e.to_string())
+                a.warn(format!("{e:#}"))
             }
             i = i.wrapping_add(1);
             std::thread::sleep(Duration::from_secs(2));
         }
     });
+}
+#[test]
+fn successful_backup_only_clears_backup_errors() {
+    let mut run = Run::default();
+    run.error = format!("{BACKUP_FAILURE}: world/test.dat");
+    run.backup_succeeded();
+    assert!(run.error.is_empty());
+    run.error = "Нет соединения с Java".into();
+    run.backup_succeeded();
+    assert_eq!(run.error, "Нет соединения с Java");
 }
 pub fn history(id: &str, since: i64) -> Result<Value> {
     let db = rusqlite::Connection::open("data/v2/metrics.db")?;
