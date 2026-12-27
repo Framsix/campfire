@@ -2,7 +2,7 @@
 
 Панель для домашнего сервера **Minecraft Java Edition**. Запускай сборки, отправляй команды, следи за нагрузкой и восстанавливай мир из резервных копий прямо в браузере.
 
-[Скачать 2.0.0-beta.7](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.7) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
+[Скачать 2.0.0-beta.8](https://github.com/Framsix/campfire/releases/tag/v2.0.0-beta.8) · [Настройка сети](docs/setup.md#network) · [Сборка из исходников](docs/build.md)
 
 ![Обзор сервера в Костре — демонстрационный профиль](docs/overview.png)
 
@@ -10,10 +10,10 @@
 
 | Где запускаешь | Архив |
 | --- | --- |
-| Сервер Minecraft на Windows x64 | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.7/Campfire-Server-Windows-x64.zip) |
-| Сервер Minecraft на Linux x64 | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.7/Campfire-Server-Linux-x64.tar.gz) |
-| Сервер Minecraft на macOS · Apple Silicon | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.7/Campfire-Server-macOS-arm64.tar.gz) |
-| Управление с другого ПК на Windows x64 | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.7/Campfire-PC-Windows-x64.zip) |
+| Сервер Minecraft на Windows x64 | [Campfire Server · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.8/Campfire-Server-Windows-x64.zip) |
+| Сервер Minecraft на Linux x64 | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.8/Campfire-Server-Linux-x64.tar.gz) |
+| Сервер Minecraft на macOS · Apple Silicon | [Campfire Server · TAR.GZ](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.8/Campfire-Server-macOS-arm64.tar.gz) |
+| Управление с другого ПК на Windows x64 | [Campfire PC · ZIP](https://github.com/Framsix/campfire/releases/download/v2.0.0-beta.8/Campfire-PC-Windows-x64.zip) |
 
 **Для игры Костёр не нужен.** Клиент PC скачивает только администратор, если хочет управлять сервером с другого компьютера.
 

@@ -468,18 +468,21 @@ article {
 }
 .strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 8px 0;
+  overflow: hidden;
 }
 .strip button {
   display: grid;
+  min-width: 0;
+  justify-content: start;
   justify-items: start;
   gap: 5px;
   border: none;
   border-radius: 0;
   text-align: left;
   background: transparent;
-  padding: 9px 22px;
+  padding: 9px clamp(10px, 1.4vw, 22px);
 }
 .strip button + button {
   border-left: 1px solid var(--line);
@@ -495,6 +498,25 @@ article {
 }
 .strip strong {
   font-size: 21px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.strip button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--hot);
+  background: #ffad700c;
+}
+.strip button[aria-pressed="true"] small {
+  color: var(--hot);
+  font-weight: 600;
+}
+@media (max-width: 1200px) {
+  .strip small {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .strip svg {
+    display: none;
+  }
 }
 .grid {
   display: grid;
@@ -745,6 +767,17 @@ article > h2:first-child {
     min-height: max(440px, 60dvh);
   }
 }
+@media (min-width: 841px) and (max-width: 980px), (max-width: 740px) {
+  .strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .strip button:nth-child(4) {
+    border-left: none;
+  }
+  .strip button:nth-child(n + 4) {
+    border-top: 1px solid var(--line);
+  }
+}
 @media (max-width: 840px) {
   .app {
     display: block;
@@ -796,8 +829,14 @@ article > h2:first-child {
   .strip {
     grid-template-columns: 1fr 1fr;
   }
+  .strip button:nth-child(odd) {
+    border-left: 0;
+  }
+  .strip button:nth-child(4) {
+    border-left: 1px solid var(--line);
+  }
   .strip button:nth-child(3) {
-    border: 0;
+    border-top: 1px solid var(--line);
   }
   .banner {
     background-position: center 55%;
@@ -943,8 +982,12 @@ article > h2:first-child {
   max-height: 150px;
   overflow: auto;
 }
-.report + .console {
+.report + .console,
+.strip + .console {
   height: calc(100dvh - 222px);
+}
+.strip + .report + .console {
+  height: calc(100dvh - 330px);
 }
 .checks {
   margin-top: 16px;

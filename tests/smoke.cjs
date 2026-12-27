@@ -298,6 +298,36 @@ async function run() {
   await shot("jvm");
   await nav(0);
   console.log("JVM metrics and live edit protection OK");
+  const strip = page.getByRole("region", { name: "Текущая нагрузка" });
+  const metricValue = (name) =>
+    strip.getByRole("button", { name }).locator("strong").innerText();
+  await wait(async () => (await metricValue(/CPU Java/)).includes("%"));
+  assert.match(await metricValue(/Память Java/), /[МГ]Б/);
+  assert.match(await metricValue(/CPU хоста/), /%/);
+  assert.equal(await metricValue(/TPS/), "—"); // No Spark in the fixture.
+  await strip.getByRole("button", { name: /CPU Java/ }).click();
+  await page
+    .locator(".actions button[aria-pressed=true]", { hasText: "CPU Java, %" })
+    .waitFor();
+  assert.match(await metricValue(/MSPT/), /—/);
+  await strip.getByRole("button", { name: /TPS/ }).click();
+  await page
+    .locator(".actions button[aria-pressed=true]", { hasText: "TPS" })
+    .waitFor();
+  await nav(1);
+  assert.match(await metricValue(/CPU Java/), /%/);
+  await nav(0);
+  for (const width of [390, 844, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 840 });
+    assert.ok(
+      await strip.evaluate((el) =>
+        [...el.querySelectorAll("button")].every(
+          (b) => b.scrollWidth <= b.clientWidth,
+        ),
+      ),
+    );
+  }
+  console.log("Live overview, console, chart selection and mobile layout OK");
   await api("cmd", { cmd: "list" });
   await api("backup");
   await wait(async () => (await state()).pack.copies.length === 1);
@@ -328,6 +358,8 @@ async function run() {
     let s = await state();
     return !s.pid && !s.busy && s.pack.copies.length === 2;
   });
+  await wait(async () => (await metricValue(/CPU Java/)) === "—");
+  assert.equal(await metricValue(/Память Java/), "—");
   if (install) {
     const java = (await state()).pack.java;
     const before = fs.statSync(java).mtimeMs;

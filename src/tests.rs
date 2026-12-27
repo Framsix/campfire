@@ -46,6 +46,87 @@ fn subnet() {
     assert!(!net::is_ts("192.168.1.1".parse().unwrap()));
 }
 #[test]
+fn simple_restore_and_combined_retention() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut p = Pack {
+        id: format!("test-{}", net::token()),
+        dir: tmp.path().into(),
+        text: String::new(),
+        cfg: Config::default(),
+        p: Props::new(),
+    };
+    fs::create_dir_all("backups")?;
+    let dir = p.dir.join("simplebackups");
+    let w = p.world()?;
+    for path in [&dir, &w, &p.dir.join("config")] {
+        fs::create_dir(path)?;
+    }
+    fs::write(w.join("level.dat"), b"before")?;
+    let config = p.dir.join("config/simplebackups-common.toml");
+    fs::write(
+        &config,
+        "enabled = false\nbackupType = \"FULL_BACKUPS\"\noutputPath = \"simplebackups\"\ncreateSubDirs = false\n",
+    )?;
+    let make = |filename: &str, level_path: &str| -> Result<()> {
+        let mut z = zip::ZipWriter::new(fs::File::create(dir.join(filename))?);
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file(level_path, opts)?;
+        let mut gz = flate2::write::GzEncoder::new(&mut z, flate2::Compression::fast());
+        gz.write_all(&[10, 0, 0, 0])?;
+        gz.finish()?;
+        z.start_file("world/region/r.0.0.mca", opts)?;
+        z.write_all(&[0; 8192])?;
+        #[cfg(unix)]
+        {
+            z.start_file("world/data/mod:block.dat", opts)?;
+            z.write_all(b"mod data")?;
+        }
+        z.finish()?;
+        Ok(())
+    };
+    let newest = "world_2025-01-03_10-00-00.zip";
+    let other = "other_2025-01-01_10-00-00.zip";
+    make(other, "other/level.dat")?;
+    make(newest, "world/../level.dat")?;
+    assert!(backup::restore(&p, newest).is_err());
+    assert_eq!(fs::read(w.join("level.dat"))?, b"before");
+    for n in 1..=3 {
+        make(
+            &format!("world_2025-01-0{n}_10-00-00.zip"),
+            "world/level.dat",
+        )?;
+    }
+    assert_eq!(backup::all(&p)?.len(), 3);
+    backup::restore(&p, newest)?;
+    let previous = fs::read_dir(&p.dir)?
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("campfire-before-restore-")
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(previous.path().join("world/level.dat"))?,
+        b"before"
+    );
+    assert_eq!(fs::metadata(w.join("region/r.0.0.mca"))?.len(), 8192);
+    assert_eq!(backup::list(&p.id)?.len(), 0);
+    #[cfg(unix)]
+    assert_eq!(fs::read(w.join("data/mod:block.dat"))?, b"mod data");
+    backup::create(&p, "manual")?;
+    assert_eq!(backup::all(&p)?.len(), 4);
+    p.cfg.include_simple = true;
+    std::thread::sleep(Duration::from_millis(10));
+    backup::create(&p, "manual")?;
+    assert_eq!(backup::all(&p)?.len(), 3);
+    assert!(dir.join(newest).is_file() && dir.join(other).is_file());
+    fs::write(&config, "backupType = \"MODIFIED_SINCE_FULL\"")?;
+    assert!(backup::all(&p)?.iter().all(|c| !c.simple));
+    fs::remove_dir_all(Path::new("backups").join(&p.id))?;
+    Ok(())
+}
+#[test]
 fn snapshots() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

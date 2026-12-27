@@ -362,8 +362,7 @@ pub fn job(a: &Arc<App>, p: &Pack, kind: &str, restore: Option<&str>) -> Result<
     }
     let result = (|| -> Result<String> {
         if let Some(f) = restore {
-            backup::restore(p, f)?;
-            return Ok("Мир восстановлен".into());
+            return backup::restore(p, f);
         }
         if live {
             {

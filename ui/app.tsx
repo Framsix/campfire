@@ -90,8 +90,10 @@ const bytes = (n: number) =>
   n == null
     ? "—"
     : n >= 1073741824
-      ? (n / 1073741824).toFixed(1) + " ГБ"
+      ? (n / 1073741824).toFixed(1).replace(".", ",") + " ГБ"
       : (n / 1048576).toFixed(0) + " МБ";
+const pct = (n: number | null) =>
+  n == null ? "—" : n.toFixed(1).replace(".", ",") + "%";
 const date = (t: number) =>
   new Date(t * 1000).toLocaleString("ru-RU", {
     month: "short",
@@ -102,6 +104,9 @@ const date = (t: number) =>
 const dur = (t: number) =>
   Math.floor(t / 3600) + " ч " + Math.floor((t % 3600) / 60) + " мин";
 const flag = (o: V, k: string) => o[k] === true || o[k] === "true";
+// The PC client can be newer than the paired server.
+const legacyHost = (s: V) =>
+  s.remote && /^2\.0\.0-beta\.[1-6](\.|$)/.test(s.version);
 const Btn = ({
   children,
   ...props
@@ -134,6 +139,7 @@ function App() {
     [localUpdate, setLocalUpdate] = useState<V | null>(null),
     [later, defer] = useState<string[]>([]),
     [page, go] = useState(0),
+    [field, pick] = useState("rss"),
     [err, error] = useState(""),
     [msg, notify] = useState(""),
     [pair, setPair] = useState(false),
@@ -266,6 +272,8 @@ function App() {
     idle,
     locked,
     disconnected: !!err,
+    field,
+    pick,
     act,
     nav,
     toast,
@@ -744,7 +752,7 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
           </Btn>
         </div>
       </article>
-      {p && <Transfer {...{ s, p, act, locked, idle }} />}
+      {p && !legacyHost(s) && <Transfer {...{ s, p, act, locked, idle }} />}
       <article>
         <h2>Как добавить сборку</h2>
         <ol className="steps">
@@ -794,8 +802,107 @@ function Profiles({ s, act, locked, idle, p, nav, refresh }: V) {
     </>
   );
 }
+function LiveMetrics({
+  s,
+  p,
+  m,
+  disconnected,
+  online,
+  page,
+  nav,
+  field,
+  pick,
+}: V) {
+  const history = page === 5;
+  const running = !!s.pid && m.at >= s.started;
+  const spark = online && running;
+  const tickHint = !p.plugins?.spark
+    ? "Для замеров нужен Spark"
+    : spark && m.tps == null
+      ? "Ждём замер Spark"
+      : "Последний замер Spark";
+  const items = [
+    [
+      "rss",
+      "Память Java",
+      running ? bytes(m.rss) : "—",
+      "Весь процесс Minecraft в оперативной памяти (RSS), включая heap",
+    ],
+    [
+      "javaCpu",
+      "CPU Java",
+      running ? pct(m.javaCpu) : "—",
+      "Доля всей мощности процессора, занятая Minecraft",
+    ],
+    [
+      "cpu",
+      "CPU хоста",
+      pct(m.cpu),
+      "Общая загрузка процессора на сервере, включая Minecraft",
+    ],
+    [
+      "tps",
+      "TPS",
+      spark && m.tps != null ? m.tps.toFixed(1).replace(".", ",") : "—",
+      tickHint,
+    ],
+    ...(history
+      ? [
+          [
+            "mspt",
+            "MSPT",
+            spark && m.mspt != null
+              ? m.mspt.toFixed(1).replace(".", ",") + " мс"
+              : "—",
+            "Медианное время тика по данным Spark",
+          ],
+          [
+            "free",
+            "Свободно",
+            bytes(m.free),
+            "Оперативная память, доступная системе",
+          ],
+        ]
+      : [
+          [
+            "players",
+            "Игроки",
+            s.players.length + " / " + (p.props["max-players"] || 20),
+            "Открыть список игроков",
+          ],
+          [
+            "uptime",
+            "Время работы",
+            running ? dur(m.at - s.started) : "—",
+            "Время с запуска сервера",
+          ],
+        ]),
+  ];
+  return (
+    <section className="strip" aria-label="Текущая нагрузка">
+      {items.map(([id, label, value, hint]) => (
+        <button
+          key={id}
+          title={disconnected ? "Нет связи с сервером" : hint}
+          aria-pressed={history ? field === id : undefined}
+          onClick={() => {
+            if (id === "players") return nav(2);
+            pick(id === "uptime" ? "rss" : id);
+            if (!history) nav(5);
+          }}
+        >
+          <small>
+            {label}
+            {!history && <ChevronRight />}
+          </small>
+          <strong>{disconnected ? "—" : value}</strong>
+        </button>
+      ))}
+    </section>
+  );
+}
 function Home(x: V) {
-  const { s, p, m, act, locked, online, idle, nav, toast } = x;
+  const { s, p, act, locked, online, idle, nav, toast } = x;
   const [expanded, expand] = useState(false);
   return (
     <>
@@ -872,29 +979,7 @@ function Home(x: V) {
           )}
         </div>
       )}
-      <section className="strip">
-        {[
-          [
-            "Игроки",
-            s.players.length + " / " + (p.props["max-players"] || 20),
-            2,
-          ],
-          ["TPS", online ? (m.tps ?? "—") : "—", 5],
-          ["Память Java", bytes(m.rss), 5],
-          [
-            "Время работы",
-            s.pid ? dur(Math.max(0, (m.at || s.started) - s.started)) : "—",
-            5,
-          ],
-        ].map(([k, v, i]) => (
-          <button key={k} onClick={() => nav(i)}>
-            <small>
-              {k} <ChevronRight />
-            </small>
-            <strong>{v}</strong>
-          </button>
-        ))}
-      </section>
+      <LiveMetrics {...x} />
       <div className={expanded ? "grid expanded" : "grid"}>
         <Console {...x} brief expanded={expanded} expand={expand} />
         <article>
@@ -936,9 +1021,17 @@ function Home(x: V) {
                 date(Math.max(...p.copies.map((c: V) => c.time)))
               : "Копий пока нет"}
           </p>
-          <Btn onClick={() => nav(6)}>
-            Все копии <ArrowRight />
-          </Btn>
+          <div className="actions">
+            <Btn onClick={() => nav(6)}>
+              Все копии <ArrowRight />
+            </Btn>
+            <Btn
+              disabled={locked || (!idle && !online) || !p.exists}
+              onClick={() => act("backup", {}, "Копия создана")}
+            >
+              <History /> Создать копию
+            </Btn>
+          </div>
         </article>
       </div>
     </>
@@ -1360,8 +1453,18 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
               false,
               undefined,
               3,
-              "От 1 до 30 на сборку. Общий лимит для всех новых копий, включая ручные. Старые ZIP из 1.2 остаются на диске.",
+              "От 1 до 30 на сборку. После создания новой копии Костёр удаляет самые старые ZIP сверх лимита. Архивы версии 1.2 хранятся отдельно.",
             )}
+            {cfg.includeSimple != null &&
+              (cfg.includeSimple || p.copies.some((item: V) => item.simple)) &&
+              field(
+                "includeSimple",
+                "Общий лимит с SimpleBackups",
+                false,
+                undefined,
+                false,
+                "Разрешить Костру удалять старые полные ZIP мода вместе со своими. Расписание самого мода настраивается отдельно.",
+              )}
             {field(
               "interval",
               "Интервал, мин",
@@ -1370,7 +1473,14 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
               60,
               "От 10 до 1440. Укажи 0 для отключения расписания.",
             )}
-            {field("onStop", "Копировать после штатной остановки")}
+            {field(
+              "onStop",
+              "Копировать после штатной остановки",
+              false,
+              undefined,
+              true,
+              "Включает копирование и при перезапуске Minecraft.",
+            )}
           </>
         ) : (
           <>
@@ -1394,14 +1504,15 @@ function SettingsPanel({ p, page, act, idle, locked, dirty, s }: V) {
               false,
               "Не более двух повторов при последовательных быстрых сбоях.",
             )}
-            {field(
-              "jvmMetrics",
-              "Метрики JVM",
-              false,
-              undefined,
-              true,
-              "Heap, GC и потоки через встроенный Java-агент. Если загрузчик несовместим, отключи и перезапусти игру.",
-            )}
+            {!legacyHost(s) &&
+              field(
+                "jvmMetrics",
+                "Метрики JVM",
+                false,
+                undefined,
+                true,
+                "Heap, GC и потоки через встроенный Java-агент. Если загрузчик несовместим, отключи и перезапусти игру.",
+              )}
             {s.os === "windows" &&
               field("preventSleep", "Не давать Windows уснуть во время игры")}
             <p>
@@ -1439,8 +1550,23 @@ function Backups(x: V) {
         <p>
           На диске {bytes(p.copies.reduce((t: number, c: V) => t + c.bytes, 0))}{" "}
           ·{" "}
-          {s.next ? "Следующая копия " + date(s.next) : "Расписание не активно"}
+          {s.next
+            ? "Следующая копия " + date(s.next)
+            : p.cfg.interval
+              ? "Во время игры каждые " + p.cfg.interval + " мин"
+              : "Таймер выключен"}
+          {p.cfg.onStop && " · При остановке"}
         </p>
+        {s.busy && <p role="status">{s.busy}…</p>}
+        {p.copies.some((item: V) => item.simple) && (
+          <p>
+            {p.cfg.includeSimple
+              ? "Костёр и SimpleBackups · общий лимит " + p.cfg.keep
+              : "Копии SimpleBackups хранятся отдельно от лимита Костра."}{" "}
+            При восстановлении из SimpleBackups прежний мир останется в папке
+            campfire-before-restore-… рядом с миром.
+          </p>
+        )}
         {!p.copies.length && (
           <p>
             Нет копий мира. Костёр сохраняет мир и данные игроков, моды и
@@ -1450,14 +1576,24 @@ function Backups(x: V) {
         {p.copies.map((c: V) => (
           <Row
             key={c.name}
-            title={date(c.time) + "  ·  " + bytes(c.bytes)}
+            title={
+              date(c.time) +
+              "  ·  " +
+              bytes(c.bytes) +
+              (c.simple ? "  ·  SimpleBackups" : "  ·  Костёр")
+            }
             desc={c.name + (c.old ? " · из Костра 1.2" : "")}
           >
             <Btn
               disabled={locked || !idle}
               onClick={() =>
                 confirm(
-                  "Заменить мир выбранной копией? Текущий мир будет сохранён перед заменой. При превышении лимита самая старая копия 2.0 удалится.",
+                  "Восстановить " +
+                    c.name +
+                    "? " +
+                    (c.simple
+                      ? "Сначала проверим архив. Текущий мир останется в отдельной папке."
+                      : "Перед заменой создадим копию текущего мира. Старые архивы сверх лимита будут удалены."),
                 ) && act("restore", { name: c.name }, "Мир восстановлен")
               }
             >
@@ -1500,7 +1636,7 @@ function Connection({ s, act, locked, dirty, toast }: V) {
   };
   const inspect = async () => {
     try {
-      let r = await api("diagnose");
+      let r = await api(legacyHost(s) ? "tails" : "diagnose");
       if (r.error) throw Error(r.error);
       measure({});
       info(r.ok);
@@ -1634,8 +1770,7 @@ function Connection({ s, act, locked, dirty, toast }: V) {
               (v.route === "—" ? "Нет активного маршрута" : v.route) +
               " · Получено " +
               bytes(v.rx) +
-              " · Отправлено " +
-              bytes(v.tx)
+              (v.tx == null ? "" : " · Отправлено " + bytes(v.tx))
             }
           >
             {v.online ? (
@@ -1828,9 +1963,9 @@ function Mods({ p, idle, online, act, locked, dirty }: V) {
     </>
   );
 }
-function Stats({ m, s, toast, act, online, p }: V) {
+function Stats(x: V) {
+  const { m, s, toast, act, online, p, field, pick } = x;
   const [period, range] = useState(3600),
-    [field, pick] = useState("rss"),
     [data, set] = useState<V[]>([]),
     ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1897,7 +2032,7 @@ function Stats({ m, s, toast, act, online, p }: V) {
   }, [data, field]);
   return (
     <>
-      <JvmDetails {...{ m, online, p }} />
+      <LiveMetrics {...x} />
       <article>
         <div className="between">
           <h2>История нагрузки</h2>
@@ -1922,16 +2057,27 @@ function Stats({ m, s, toast, act, online, p }: V) {
             ["gcTime", "GC всего, мс"],
             ["threads", "Потоки"],
             ["free", "Доступно, ГБ"],
-            ["cpu", "CPU, %"],
+            ["javaCpu", "CPU Java, %"],
+            ["cpu", "CPU хоста, %"],
             ["mspt", "MSPT"],
             ["tps", "TPS"],
-          ].map(([k, t]) => (
-            <Btn key={k} aria-pressed={field === k} onClick={() => pick(k)}>
-              {t}
-            </Btn>
-          ))}
+          ]
+            .filter(
+              ([k]) =>
+                !legacyHost(s) ||
+                !["heapUsed", "heapCommitted", "threads", "gcTime"].includes(k),
+            )
+            .map(([k, t]) => (
+              <Btn key={k} aria-pressed={field === k} onClick={() => pick(k)}>
+                {t}
+              </Btn>
+            ))}
         </div>
         <div className="graph" ref={ref} />
+        <small>
+          Память и CPU обновляются каждые несколько секунд. TPS и MSPT — по
+          последнему замеру Spark, обычно раз в 30 секунд.
+        </small>
         {!data.some((d) => d[field] != null) && (
           <p>
             Пока нет замеров. История записывается во время игры каждые 10
@@ -1939,6 +2085,7 @@ function Stats({ m, s, toast, act, online, p }: V) {
           </p>
         )}
       </article>
+      {!legacyHost(s) && <JvmDetails {...{ m, online, p }} />}
       <article>
         <h2>Память и процессор</h2>
         {[
@@ -1947,8 +2094,8 @@ function Stats({ m, s, toast, act, online, p }: V) {
           ["Костёр", bytes(m.panel)],
           ["Доступно системе", bytes(m.free) + " из " + bytes(m.total)],
           ["Подкачка системы", bytes(m.swap)],
-          ["Загрузка CPU", m.cpu?.toFixed(1) + "%"],
-          ["CPU Java", m.javaCpu != null ? m.javaCpu.toFixed(1) + "%" : "—"],
+          ["CPU хоста", pct(m.cpu)],
+          ["CPU Java", pct(m.javaCpu)],
           ["Свободно на диске", bytes(m.disk)],
         ].map(([k, v]) => (
           <Row key={k} title={k}>
@@ -2190,52 +2337,56 @@ function FullConsole(x: V) {
   };
   return (
     <>
-      <article className="report">
-        <div className="between">
-          <h2>Разбор падения</h2>
-          <Btn
-            onClick={() => (data ? set(null) : inspect())}
-            disabled={!x.p || busy}
-          >
-            {data ? "Закрыть" : busy ? "Чтение…" : "Проверить отчёт"}
-          </Btn>
-        </div>
-        {data && (
-          <>
-            <div className="actions">
-              <select
-                aria-label="Источник отчёта"
-                disabled={busy}
-                value={data.source}
-                onChange={(e) => inspect(e.target.value)}
-              >
-                {data.files.map((n: string) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-              <Btn onClick={() => inspect(data.source)} disabled={busy}>
-                <RefreshCw />
-                Перечитать
-              </Btn>
-            </div>
-            <small>
-              {data.time ? date(data.time) + " · " : ""}Локальный анализ по
-              признакам. Убедись, что выбран нужный запуск.
-            </small>
-            <h3>{data.result.title}</h3>
-            <p>{data.result.hint}</p>
-            {data.result.evidence.length > 0 && (
-              <pre>{data.result.evidence.join("\n")}</pre>
-            )}
-          </>
-        )}
-      </article>
+      {x.p && <LiveMetrics {...x} />}
+      {!legacyHost(x.s) && (
+        <article className="report">
+          <div className="between">
+            <h2>Разбор падения</h2>
+            <Btn
+              onClick={() => (data ? set(null) : inspect())}
+              disabled={!x.p || busy}
+            >
+              {data ? "Закрыть" : busy ? "Чтение…" : "Проверить отчёт"}
+            </Btn>
+          </div>
+          {data && (
+            <>
+              <div className="actions">
+                <select
+                  aria-label="Источник отчёта"
+                  disabled={busy}
+                  value={data.source}
+                  onChange={(e) => inspect(e.target.value)}
+                >
+                  {data.files.map((n: string) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+                <Btn onClick={() => inspect(data.source)} disabled={busy}>
+                  <RefreshCw />
+                  Перечитать
+                </Btn>
+              </div>
+              <small>
+                {data.time ? date(data.time) + " · " : ""}Локальный анализ по
+                признакам. Убедись, что выбран нужный запуск.
+              </small>
+              <h3>{data.result.title}</h3>
+              <p>{data.result.hint}</p>
+              {data.result.evidence.length > 0 && (
+                <pre>{data.result.evidence.join("\n")}</pre>
+              )}
+            </>
+          )}
+        </article>
+      )}
       <Console {...x} />
     </>
   );
 }
 function ModTools(x: V) {
   const [edit, show] = useState(false);
+  if (legacyHost(x.s)) return <Mods {...x} />;
   function tab(on: boolean) {
     if (on === edit) return;
     if (x.dirty.current && !confirm("Отменить несохранённые изменения?"))

@@ -12,6 +12,7 @@ pub struct Config {
     pub xmx: u32,
     pub interval: u32,
     pub keep: usize,
+    pub include_simple: bool,
     pub on_stop: bool,
     pub restart: bool,
     pub prevent_sleep: bool,
@@ -27,6 +28,7 @@ impl Default for Config {
             xmx: 9,
             interval: 60,
             keep: 3,
+            include_simple: false,
             on_stop: true,
             restart: false,
             prevent_sleep: true,
@@ -442,7 +444,7 @@ impl Pack {
             Err(e) => ("Не определён".into(), e.to_string()),
         };
         Ok(
-            json!({"previous":migrate::previous(&self.id),"cfg":self.cfg,"props":visible,"jars":jars(&self.dir),"runtime":runtime_names(),"java":self.executable().ok(),"recommended":self.recommended(),"targetJava":self.target_java(),"loader":loader,"launchError":err,"eula":self.eula(),"mods":list,"world":world.file_name().unwrap_or_default().to_string_lossy(),"exists":world.join("level.dat").is_file(),"mc":vars.get("MINECRAFT_VERSION"),"version":vars.get("MODPACK_VERSION"),"white":users("whitelist.json"),"ops":users("ops.json"),"known":users("usercache.json"),"copies":backup::list(&self.id)?,"plugins":mods::view(self,&list)}),
+            json!({"previous":migrate::previous(&self.id),"cfg":self.cfg,"props":visible,"jars":jars(&self.dir),"runtime":runtime_names(),"java":self.executable().ok(),"recommended":self.recommended(),"targetJava":self.target_java(),"loader":loader,"launchError":err,"eula":self.eula(),"mods":list,"world":world.file_name().unwrap_or_default().to_string_lossy(),"exists":world.join("level.dat").is_file(),"mc":vars.get("MINECRAFT_VERSION"),"version":vars.get("MODPACK_VERSION"),"white":users("whitelist.json"),"ops":users("ops.json"),"known":users("usercache.json"),"copies":backup::all(self)?,"plugins":mods::view(self,&list)}),
         )
     }
 }
